@@ -21,7 +21,7 @@ public struct GuideProgress: Equatable, Sendable {
     }
   }
   public var isComplete: Bool { acknowledgedActions == actions.count }
-  public var canStepBack: Bool { acknowledgedActions > 0 }
+  public var hasCompletedSteps: Bool { acknowledgedActions > 0 }
   public init(plan: VerifiedPlan, revision: UInt64, acknowledgedActions: Int = 0) throws {
     try self.init(
       plan: plan, revision: revision, style: .frontOnly, acknowledgedActions: acknowledgedActions)
@@ -55,10 +55,9 @@ public struct GuideProgress: Equatable, Sendable {
       plan: plan, revision: revision, style: style,
       acknowledgedActions: acknowledgedActions + 1)
   }
-  public func steppingBack() throws -> GuideProgress {
-    guard acknowledgedActions > 0 else { throw GuidePlanningError.invalidActionID }
-    return try GuideProgress(
-      plan: plan, revision: revision, style: style,
-      acknowledgedActions: acknowledgedActions - 1)
+  /// Read-only access to previously acknowledged steps without mutating physical progress.
+  public func completedAction(at index: Int) -> GuideAction? {
+    guard (0..<acknowledgedActions).contains(index) else { return nil }
+    return actions[index]
   }
 }

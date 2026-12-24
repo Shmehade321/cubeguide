@@ -9,6 +9,8 @@ struct GuideFlowView: View {
   let controller: SessionController
   let presentation: GuidePresentation
   @State private var comparisonAfter = false
+  @State private var reviewingStepIndex: Int?
+  @State private var reviewAfter = false
   @State private var orbitResetToken = 0
   @State private var isOrbited = false
   @Environment(\.dynamicTypeSize) private var textSize
@@ -29,33 +31,36 @@ struct GuideFlowView: View {
     [.preparingAction, .savingAcknowledgement].contains(controller.session.phase)
   }
 
+  private var reviewedAction: GuideAction? {
+    guard let index = reviewingStepIndex,
+      controller.session.phase == .guide,
+      let progress = controller.session.guideProgress
+    else { return nil }
+    return progress.completedAction(at: index)
+  }
+
   var body: some View {
     ScreenScaffold {
-      if let progress = controller.session.guideProgress {
-        progressHeader(progress)
-      }
-      if let action = controller.session.pendingAction {
-        stageCard(action)
-        controlsCard(action)
-      } else if controller.session.phase == .storageError {
-        VStack(alignment: .leading, spacing: 12) {
-          Text("Couldn't save your step").font(.title3.bold())
-          Text("Your previous progress is unchanged. Retry stepping back or return to the completion check.")
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-          CTAButton("Retry back to last step", symbol: "chevron.backward", identifier: "guide.retryStepBack", kind: .primary) {
-            controller.send(.stepBack)
-          }
-          CTAButton("Return to completion check", identifier: "guide.returnToSolved", kind: .secondary) {
-            controller.send(.compare(.before))
-          }
+      if let index = reviewingStepIndex,
+        let progress = controller.session.guideProgress,
+        let reviewed = reviewedAction
+      {
+        reviewProgressHeader(progress, reviewingIndex: index)
+        reviewStageCard(reviewed)
+        reviewControlsCard(progress, reviewingIndex: index)
+      } else {
+        if let progress = controller.session.guideProgress {
+          progressHeader(progress)
         }
-        .card()
-      } else if isSavingStep {
-        ProgressView("Updating step…")
-          .frame(maxWidth: .infinity)
-          .padding(.vertical, 32)
-          .card()
+        if let action = controller.session.pendingAction {
+          stageCard(action)
+          controlsCard(action)
+        } else if isSavingStep {
+          ProgressView("Updating step…")
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 32)
+            .card()
+        }
       }
       if controller.session.phase == .guide {
         Button {
@@ -71,6 +76,8 @@ struct GuideFlowView: View {
     }
     .task(id: controller.session.pendingAction?.id) {
       comparisonAfter = false
+      reviewingStepIndex = nil
+      reviewAfter = false
       isOrbited = false
       orbitResetToken &+= 1
       presentation.setReduceMotion(reduceMotion || CubeRendererPolicy.requiresStaticRenderer())
@@ -83,6 +90,10 @@ struct GuideFlowView: View {
     }
     .onChange(of: controller.session.phase) { _, phase in
       comparisonAfter = false
+      if phase != .guide {
+        reviewingStepIndex = nil
+        reviewAfter = false
+      }
       if phase == .guide { triggerAutoPlayIfEligible() }
     }
     .onChange(of: differentiate) { _, value in
@@ -95,7 +106,8 @@ struct GuideFlowView: View {
   }
 
   private func triggerAutoPlayIfEligible() {
-    guard controller.preferences.autoPlaySteps,
+    guard reviewingStepIndex == nil,
+      controller.preferences.autoPlaySteps,
       !presentation.reduceMotion,
       controller.session.phase == .guide,
       controller.session.aligned,
@@ -139,6 +151,41 @@ struct GuideFlowView: View {
         .font(.caption)
         .foregroundStyle(.secondary)
         .accessibilityIdentifier("solve.moveCount")
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 10)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 16, style: .continuous)
+        .stroke(Color.appBorder, lineWidth: 1)
+    )
+  }
+
+  private func reviewProgressHeader(_ progress: GuideProgress, reviewingIndex: Int) -> some View {
+    let total = max(1, progress.actions.count)
+    let activeStep = min(total, progress.acknowledgedActions + 1)
+    let fraction = Double(progress.acknowledgedActions) / Double(total)
+
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Text("Step \(reviewingIndex + 1) of \(total)")
+          .font(.headline.weight(.bold))
+          .accessibilityIdentifier("guide.progress")
+        Text("Read-only")
+          .font(.caption.weight(.semibold))
+          .padding(.horizontal, 8)
+          .padding(.vertical, 2)
+          .background(Color.appWarning.opacity(0.16), in: Capsule())
+          .foregroundStyle(Color.appWarning)
+        Spacer()
+      }
+      ProgressView(value: fraction)
+        .tint(Color.accentColor)
+      Text("Reviewing completed step · Your cube stays at Step \(activeStep).")
+        .font(.caption.weight(.medium))
+        .foregroundStyle(.secondary)
+        .accessibilityIdentifier("guide.reviewBanner")
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 10)
@@ -222,12 +269,167 @@ struct GuideFlowView: View {
         }
       }
 
-      Text(anchors(action))
+      Text(anchors(action, after: showingAfter))
         .font(.caption.weight(.medium))
         .multilineTextAlignment(.center)
         .foregroundStyle(.secondary)
     }
     .frame(maxWidth: .infinity)
+    .card()
+  }
+
+  private func reviewStageCard(_ action: GuideAction) -> some View {
+    let info = PhraseCatalog.instruction(for: action)
+    let showLabels = controller.preferences.colorLabelsEnabled(
+      differentiateWithoutColor: differentiate)
+    return VStack(spacing: 10) {
+      HStack(alignment: .top, spacing: 10) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text(info.headline)
+            .font(.headline.weight(.bold))
+            .fixedSize(horizontal: false, vertical: true)
+          Text(info.detail)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        Spacer(minLength: 4)
+        if controller.preferences.showMoveNotation {
+          Text(info.notation)
+            .font(.system(.callout, design: .monospaced).weight(.bold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.appAccentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .foregroundStyle(Color.accentColor)
+            .accessibilityLabel("Notation \(info.notation)")
+            .accessibilityIdentifier("guide.notation")
+        }
+      }
+
+      Text(reviewAfter ? "Expected after this step" : "Before this step")
+        .font(.caption.weight(.medium))
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("guide.previewState")
+
+      if let palette = controller.palette {
+        if presentation.reduceMotion {
+          StaticGuideView(
+            action: action, palette: palette, after: reviewAfter,
+            showColorLabels: showLabels)
+        } else {
+          let reviewDraft = ManualDraft(
+            facelets: reviewAfter ? action.after : action.before,
+            palette: palette)
+          let reviewPose = reviewAfter ? action.toPose : action.fromPose
+          ZStack(alignment: .topTrailing) {
+            CubeSceneView(
+              draft: reviewDraft, pose: reviewPose, showColorLabels: showLabels,
+              interactive: true, allowsVerticalOrbitStart: false,
+              orbitResetToken: orbitResetToken,
+              onOrbitChanged: { isOrbited = $0 }
+            )
+            .frame(height: 224)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .accessibilityLabel("Completed step preview")
+            .accessibilityIdentifier("guide.reviewCube")
+
+            if isOrbited {
+              Button("Reset angle") {
+                orbitResetToken &+= 1
+                isOrbited = false
+              }
+              .font(.caption.weight(.semibold))
+              .padding(.horizontal, 12)
+              .frame(minHeight: 44)
+              .background(.ultraThinMaterial, in: Capsule())
+              .padding(8)
+              .accessibilityIdentifier("guide.resetAngle")
+            }
+          }
+          GuideDirectionDiagram(action: action, palette: palette, after: reviewAfter)
+        }
+      }
+
+      Text(anchors(action, after: reviewAfter))
+        .font(.caption.weight(.medium))
+        .multilineTextAlignment(.center)
+        .foregroundStyle(.secondary)
+    }
+    .frame(maxWidth: .infinity)
+    .card()
+  }
+
+  private func reviewControlsCard(_ progress: GuideProgress, reviewingIndex: Int) -> some View {
+    let activeStep = min(max(1, progress.actions.count), progress.acknowledgedActions + 1)
+    return VStack(spacing: 10) {
+      Text("Browsing a completed step does not change your saved progress. If your physical cube looks different, start a fresh scan below.")
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+
+      controlsLayout {
+        Button("Show before") {
+          reviewAfter = false
+        }
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier("guide.reviewBefore")
+
+        Button("Show expected after") {
+          reviewAfter = true
+        }
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier("guide.reviewAfter")
+      }
+
+      controlsLayout {
+        Button {
+          HapticFeedback.selection(enabled: controller.preferences.haptics)
+          reviewingStepIndex = max(0, reviewingIndex - 1)
+          reviewAfter = false
+          orbitResetToken &+= 1
+          isOrbited = false
+        } label: {
+          Label("Previous", systemImage: "chevron.backward")
+            .font(.subheadline.weight(.medium))
+            .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .disabled(reviewingIndex == 0)
+        .accessibilityIdentifier("guide.reviewPrevious")
+
+        Button {
+          HapticFeedback.selection(enabled: controller.preferences.haptics)
+          if reviewingIndex + 1 < progress.acknowledgedActions {
+            reviewingStepIndex = reviewingIndex + 1
+          } else {
+            reviewingStepIndex = nil
+          }
+          reviewAfter = false
+          orbitResetToken &+= 1
+          isOrbited = false
+        } label: {
+          Label("Next", systemImage: "chevron.forward")
+            .font(.subheadline.weight(.medium))
+            .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier("guide.reviewNext")
+      }
+
+      CTAButton(
+        "Return to Step \(activeStep)", symbol: "arrow.uturn.forward",
+        identifier: "guide.returnToCurrent", kind: .primary
+      ) {
+        HapticFeedback.selection(enabled: controller.preferences.haptics)
+        reviewingStepIndex = nil
+        reviewAfter = false
+        orbitResetToken &+= 1
+        isOrbited = false
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
     .card()
   }
 
@@ -280,10 +482,16 @@ struct GuideFlowView: View {
         .disabled(isSavingStep)
       } else {
         controlsLayout {
-          if controller.session.guideProgress?.canStepBack == true {
+          if let progress = controller.session.guideProgress, progress.hasCompletedSteps {
             Button {
               HapticFeedback.selection(enabled: controller.preferences.haptics)
-              controller.send(.stepBack)
+              if controller.session.preview == .playing {
+                _ = controller.send(.pause)
+              }
+              reviewAfter = false
+              orbitResetToken &+= 1
+              isOrbited = false
+              reviewingStepIndex = progress.acknowledgedActions - 1
             } label: {
               Label("Back", systemImage: "chevron.backward")
                 .font(.subheadline.weight(.medium))
@@ -293,7 +501,7 @@ struct GuideFlowView: View {
             }
             .buttonStyle(.bordered)
             .disabled(isSavingStep)
-            .accessibilityLabel("Back")
+            .accessibilityLabel("Review previous step")
             .accessibilityIdentifier("guide.back")
           }
 
@@ -373,9 +581,9 @@ struct GuideFlowView: View {
     .card()
   }
 
-  private func anchors(_ action: GuideAction) -> String {
+  private func anchors(_ action: GuideAction, after: Bool) -> String {
     guard let palette = controller.palette else { return "" }
-    let pose = showingAfter ? action.toPose : action.fromPose
+    let pose = after ? action.toPose : action.fromPose
     func color(_ face: Face) -> String {
       palette.colors[Int(pose.canonicalFace(at: face).rawValue)].title
     }

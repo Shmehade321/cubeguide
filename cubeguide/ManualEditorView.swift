@@ -263,7 +263,7 @@ struct ManualEditorView: View {
               .lineLimit(1)
           }
           .frame(maxWidth: .infinity, minHeight: 46)
-          .foregroundStyle(isSelected ? Color.white : Color.primary)
+          .foregroundStyle(isSelected ? Color.appAccentInk : Color.primary)
           .background(
             isSelected ? Color.accentColor : Color.appSurface,
             in: RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -277,7 +277,7 @@ struct ManualEditorView: View {
               Circle().fill(Color.appWarning).frame(width: 8, height: 8).padding(4)
             } else if missing > 0 {
               Circle()
-                .fill(isSelected ? Color.white.opacity(0.85) : Color.accentColor)
+                .fill(isSelected ? Color.appAccentInk.opacity(0.85) : Color.accentColor)
                 .frame(width: 6, height: 6)
                 .padding(5)
             }
@@ -452,7 +452,7 @@ struct ManualEditorView: View {
               .lineLimit(1)
           }
           .frame(maxWidth: .infinity, minHeight: 50)
-          .foregroundStyle(activeBrush == nil ? Color.white : Color.primary)
+          .foregroundStyle(activeBrush == nil ? Color.appAccentInk : Color.primary)
           .background(
             activeBrush == nil ? Color.accentColor : Color.appSurfaceSubtle,
             in: RoundedRectangle(cornerRadius: 12, style: .continuous)

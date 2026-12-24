@@ -67,11 +67,13 @@ final class CubeSceneModel {
   }
 
   private func display(colors: [CubeColor?], pose: CubeOrientation, showColorLabels: Bool) {
+    for highlight in highlights.values where highlight.parent != nil {
+      highlight.removeFromParentNode()
+    }
     if preview == nil && displayedColors == colors && displayedPose == pose {
       setColorLabels(showColorLabels)
       return
     }
-    for highlight in highlights.values { highlight.removeFromParentNode() }
     displayedColors = colors
     displayedPose = pose
     displayedLabels = nil

@@ -1,3 +1,4 @@
+@preconcurrency import AVFoundation
 import CubeCore
 import CubeScan
 import CubeSession
@@ -183,3 +184,74 @@ func cameraViewfinderCrop() {
     CameraImageProcessor.corners(for: nil, imageSize: CGSize(width: 3024, height: 4032))
       == CameraImageProcessor.defaultCorners())
 }
+
+private final class TorchTestWorker: CameraSessionControlling, @unchecked Sendable {
+  nonisolated let session = AVCaptureSession()
+  private let lock = NSLock()
+  private var pending: [(enabled: Bool, completion: @Sendable (Bool) -> Void)] = []
+
+  nonisolated func start() async throws -> Bool { true }
+  nonisolated func stop() {}
+  nonisolated func setTorch(_ enabled: Bool, completion: @escaping @Sendable (Bool) -> Void) {
+    lock.lock()
+    pending.append((enabled, completion))
+    lock.unlock()
+  }
+  nonisolated func capture(delegate: AVCapturePhotoCaptureDelegate, rotationAngle: CGFloat) {}
+
+  func popNext() -> (enabled: Bool, completion: @Sendable (Bool) -> Void)? {
+    lock.lock()
+    defer { lock.unlock() }
+    return pending.isEmpty ? nil : pending.removeFirst()
+  }
+}
+
+@MainActor
+@Test("CameraCapture ignores stale torch completions after stop or interruption and honors current actual state")
+func cameraCaptureIgnoresStaleTorchCompletions() async throws {
+  let worker = TorchTestWorker()
+  let capture = CameraCapture(sessionWorker: worker)
+
+  // Stale completion after stop() must not restore isTorchOn.
+  capture.toggleTorch()
+  let first = try #require(worker.popNext())
+  #expect(first.enabled)
+  capture.stop()
+  first.completion(true)
+  try await Task.sleep(for: .milliseconds(30))
+  #expect(!capture.isTorchOn)
+
+  // Current completion reporting hardware lock failure keeps isTorchOn false.
+  capture.toggleTorch()
+  let failedLock = try #require(worker.popNext())
+  #expect(failedLock.enabled)
+  failedLock.completion(false)
+  try await Task.sleep(for: .milliseconds(30))
+  #expect(!capture.isTorchOn)
+
+  // Current completion succeeding updates isTorchOn to true.
+  capture.toggleTorch()
+  let succeeded = try #require(worker.popNext())
+  succeeded.completion(true)
+  try await Task.sleep(for: .milliseconds(30))
+  #expect(capture.isTorchOn)
+
+  // Turn off cleanly, then toggle on and interrupt before the completion arrives.
+  capture.toggleTorch()
+  let turnOff = try #require(worker.popNext())
+  #expect(!turnOff.enabled)
+  turnOff.completion(false)
+  try await Task.sleep(for: .milliseconds(30))
+  #expect(!capture.isTorchOn)
+
+  capture.toggleTorch()
+  let staleAfterInterrupt = try #require(worker.popNext())
+  #expect(staleAfterInterrupt.enabled)
+  NotificationCenter.default.post(
+    name: AVCaptureSession.wasInterruptedNotification, object: worker.session)
+  try await Task.sleep(for: .milliseconds(30))
+  staleAfterInterrupt.completion(true)
+  try await Task.sleep(for: .milliseconds(30))
+  #expect(!capture.isTorchOn)
+}
+

@@ -94,18 +94,16 @@ final class GuideUITests: XCTestCase {
       XCTWaiter.wait(
         for: [XCTNSPredicateExpectation(predicate: advanced, object: app.staticTexts["guide.progress"])],
         timeout: 10), .completed)
-    // Verify Back steps cleanly back to Step 1.
+    // Verify Back opens read-only review of Step 1 without rewinding acknowledged progress.
     let step2Progress = app.staticTexts["guide.progress"].label
     tap(app.buttons["guide.back"])
-    XCTAssertEqual(
-      XCTWaiter.wait(
-        for: [
-          XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label == %@", progress),
-            object: app.staticTexts["guide.progress"])
-        ], timeout: 10), .completed)
-    // Advance again and verify Home -> Resume physical comparison.
-    tap(app.buttons["guide.acknowledge"])
+    XCTAssertTrue(app.staticTexts["guide.reviewBanner"].waitForExistence(timeout: 5))
+    XCTAssertEqual(app.staticTexts["guide.progress"].label, progress)
+    XCTAssertFalse(app.buttons["guide.acknowledge"].exists,
+      "Read-only review must never allow acknowledging a previously completed step")
+    tap(app.buttons["guide.reviewAfter"])
+    XCTAssertTrue(app.staticTexts["Expected after this step"].waitForExistence(timeout: 5))
+    tap(app.buttons["guide.returnToCurrent"])
     XCTAssertEqual(
       XCTWaiter.wait(
         for: [
@@ -113,6 +111,7 @@ final class GuideUITests: XCTestCase {
             predicate: NSPredicate(format: "label == %@", step2Progress),
             object: app.staticTexts["guide.progress"])
         ], timeout: 10), .completed)
+    XCTAssertTrue(app.buttons["guide.acknowledge"].waitForExistence(timeout: 5))
     tap(app.buttons["editor.home"])
     tap(app.buttons["practice.resume"])
     XCTAssertTrue(app.buttons["guide.matchesBefore"].waitForExistence(timeout: 5))

@@ -21,6 +21,7 @@ final class CameraCapture: NSObject, ScanCamera {
   private(set) var qualityHints: [String] = []
   private(set) var isTorchOn = false
   private(set) var hasTorch = false
+  private var torchRequestGeneration: UInt64 = 0
   /// The on-screen capture grid; a frozen face's default crop is exactly this grid.
   @ObservationIgnored var viewfinder: ViewfinderLayout?
 
@@ -58,8 +59,13 @@ final class CameraCapture: NSObject, ScanCamera {
 
   func toggleTorch() {
     let desired = !isTorchOn
+    torchRequestGeneration &+= 1
+    let request = torchRequestGeneration
     sessionWorker.setTorch(desired) { [weak self] actual in
-      Task { @MainActor in self?.isTorchOn = actual }
+      Task { @MainActor in
+        guard let self, self.torchRequestGeneration == request else { return }
+        self.isTorchOn = actual
+      }
     }
   }
 
@@ -155,6 +161,7 @@ final class CameraCapture: NSObject, ScanCamera {
     processingTask?.cancel()
     processingTask = nil
     cameraEvent = nil
+    torchRequestGeneration &+= 1
     isTorchOn = false
     if hasTorch {
       sessionWorker.setTorch(false) { _ in }
@@ -188,6 +195,7 @@ final class CameraCapture: NSObject, ScanCamera {
     attemptGuard.invalidate()
     processingTask?.cancel()
     processingTask = nil
+    torchRequestGeneration &+= 1
     isTorchOn = false
     if hasTorch {
       sessionWorker.setTorch(false) { _ in }

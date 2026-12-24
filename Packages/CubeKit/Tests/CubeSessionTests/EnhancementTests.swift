@@ -27,42 +27,34 @@ func directGuideStyleAndArchive() throws {
   #expect(restored.progress == progress)
 }
 
-@Test("Step back rewinds one acknowledged step from guide and expectedSolved and rejects at step zero")
-func stepBackLifecycle() throws {
+@Test("Completed-step inspection is strictly read-only and never rewinds acknowledged progress")
+func completedStepReviewIsReadOnly() throws {
   let guide = try durableGuide()
-  #expect(apply(guide, .stepBack).disposition == .rejected(.unavailableEvent))
+  let initialProgress = try #require(guide.guideProgress)
+  #expect(!initialProgress.hasCompletedSteps)
+  #expect(initialProgress.completedAction(at: 0) == nil)
+  #expect(initialProgress.completedAction(at: -1) == nil)
+
   let firstAction = try #require(guide.pendingAction)
   let ack = apply(guide, .acknowledge(firstAction.id)).session
   let ackSaved = apply(ack, .persisted(try #require(ack.pendingSave).id)).session
   let step2 = apply(ackSaved, .persisted(try #require(ackSaved.pendingSave).id)).session
-  #expect(step2.phase == .guide && step2.guideProgress?.acknowledgedActions == 1)
+  let progress = try #require(step2.guideProgress)
+  #expect(step2.phase == .guide && progress.acknowledgedActions == 1 && step2.aligned)
+  #expect(progress.hasCompletedSteps)
+  #expect(progress.completedAction(at: 0) == firstAction)
+  // Pending and future steps are excluded from completed-step review.
+  #expect(progress.completedAction(at: 1) == nil)
+  #expect(progress.completedAction(at: progress.actions.count) == nil)
+  // Reviewing completed steps never mutates acknowledged progress or alignment.
+  #expect(step2.guideProgress?.acknowledgedActions == 1)
+  #expect(step2.aligned)
 
-  let rewinding = apply(step2, .stepBack)
-  #expect(rewinding.disposition == .accepted)
-  #expect(rewinding.session.phase == .preparingAction)
-  #expect(rewinding.session.aligned)
-  let backSave = try #require(rewinding.session.pendingSave)
-  #expect(backSave.progress.acknowledgedActions == 0)
-  let rewound = apply(rewinding.session, .persisted(backSave.id)).session
-  #expect(rewound.phase == .guide && rewound.guideProgress?.acknowledgedActions == 0)
-  #expect(rewound.aligned)
-
-  // Also allow stepping back from expectedSolved to review the final move,
-  // and recover cleanly if that save fails instead of deadlocking in .storageError.
   let completed = try finishedGuide()
-  let count = try #require(completed.guideProgress?.actions.count)
-  let fromSolved = apply(completed, .stepBack)
-  #expect(fromSolved.disposition == .accepted)
-  let solvedBackSave = try #require(fromSolved.session.pendingSave)
-  #expect(solvedBackSave.progress.acknowledgedActions == count - 1)
-  let failedBack = apply(fromSolved.session, .persistFailed(solvedBackSave.id))
-  #expect(failedBack.session.phase == .storageError)
-  let returnedToSolved = apply(failedBack.session, .compare(.before))
-  #expect(returnedToSolved.disposition == .accepted)
-  #expect(returnedToSolved.session.phase == .expectedSolved)
-  let retriedBack = apply(failedBack.session, .stepBack)
-  #expect(retriedBack.disposition == .accepted)
-  #expect(retriedBack.session.pendingSave?.progress.acknowledgedActions == count - 1)
+  let finalProgress = try #require(completed.guideProgress)
+  #expect(finalProgress.hasCompletedSteps)
+  #expect(finalProgress.completedAction(at: finalProgress.actions.count - 1) == finalProgress.actions.last)
+  #expect(finalProgress.completedAction(at: finalProgress.actions.count) == nil)
 }
 
 @Test("Diagnostics store enforces 20-record cap, lease check, size trimming, persists across reopen, and clears on delete")

@@ -40,6 +40,15 @@ extension Color {
         : UIColor(red: 0.216, green: 0.188, blue: 0.639, alpha: 0.10)
     })
 
+  /// High-contrast foreground ink for text/icons placed directly on `Color.accentColor`
+  /// (9.94:1 Light on #3730A3, 5.99:1 Dark on #818CF8 — both exceed WCAG AA 4.5:1).
+  static let appAccentInk = Color(
+    uiColor: UIColor { traits in
+      traits.userInterfaceStyle == .dark
+        ? UIColor(red: 0.059, green: 0.090, blue: 0.165, alpha: 1)
+        : UIColor.white
+    })
+
   static let appSuccess = Color(
     uiColor: UIColor { traits in
       traits.userInterfaceStyle == .dark
@@ -155,20 +164,28 @@ struct CTAButton: View {
     .modifier(OptionalIdentifier(identifier))
   }
 
+  private var buttonLabel: some View {
+    HStack(spacing: 8) {
+      if let symbol {
+        Image(systemName: symbol)
+          .fontWeight(.semibold)
+          .accessibilityHidden(true)
+      }
+      Text(title)
+        .fontWeight(.semibold)
+        .lineLimit(textSize.isAccessibilitySize ? nil : 1)
+        .minimumScaleFactor(textSize.isAccessibilitySize ? 1.0 : 0.85)
+    }
+    .frame(maxWidth: .infinity, minHeight: 50)
+  }
+
   private var button: some View {
     Button(role: role, action: action) {
-      HStack(spacing: 8) {
-        if let symbol {
-          Image(systemName: symbol)
-            .fontWeight(.semibold)
-            .accessibilityHidden(true)
-        }
-        Text(title)
-          .fontWeight(.semibold)
-          .lineLimit(textSize.isAccessibilitySize ? nil : 1)
-          .minimumScaleFactor(textSize.isAccessibilitySize ? 1.0 : 0.85)
+      if kind == .primary && role != .destructive {
+        buttonLabel.foregroundStyle(Color.appAccentInk)
+      } else {
+        buttonLabel
       }
-      .frame(maxWidth: .infinity, minHeight: 50)
     }
   }
 }

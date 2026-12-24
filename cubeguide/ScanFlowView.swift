@@ -461,7 +461,7 @@ struct ScanFlowView: View {
         }
         .frame(maxWidth: .infinity, minHeight: 34)
         .foregroundStyle(
-          active ? Color.white : (done ? Color.appSuccess : Color.secondary))
+          active ? Color.appAccentInk : (done ? Color.appSuccess : Color.secondary))
         .background(
           active
             ? Color.accentColor

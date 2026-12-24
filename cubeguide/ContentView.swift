@@ -848,11 +848,6 @@ struct ContentView: View {
             Task { await beginScan(purpose: .verification, replacing: false) }
           }
         }
-        if controller.session.guideProgress?.canStepBack == true {
-          CTAButton("Back to last step", symbol: "chevron.backward", identifier: "completion.stepBack", kind: .secondary) {
-            controller.send(.stepBack)
-          }
-        }
         CTAButton("Still different", identifier: "completion.mismatch", kind: .secondary) {
           controller.send(.mismatch)
         }

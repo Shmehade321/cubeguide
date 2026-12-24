@@ -41,7 +41,6 @@ public enum SessionEvent: Sendable {
   case confirmAlignment, play, pause, replay
   case previewFinished(PlaybackID)
   case acknowledge(ActionID)
-  case stepBack
   case setGuideStyle(GuideStyle)
   case compare(PhysicalComparison)
 }
@@ -435,17 +434,6 @@ public enum SessionReducer {
       next.playbackID = nil
     case .setGuideStyle(let style):
       next.guideStyle = style
-    case .stepBack:
-      guard [.guide, .expectedSolved, .storageError].contains(session.phase),
-        session.pendingSave == nil,
-        session.phase != .guide || session.aligned,
-        let previous = try? session.guideProgress?.steppingBack()
-      else { return rejected() }
-      next.preview = .idle
-      next.playbackID = nil
-      next.aligned = session.phase == .guide ? true : session.aligned
-      commands = [.stopPreview]
-      _ = beginSave(.preparation, progress: previous)
     case .acknowledge(let id):
       guard session.pendingAction?.id == id else { return ignored() }
       guard session.pendingSave == nil else { return ignored() }
@@ -461,8 +449,6 @@ public enum SessionReducer {
       next.pendingSave = nil
       next.failedSaveKind = request.kind
       next.interruptedSave = false
-      // If stepping back from a completed guide failed to persist, keep .storageError retryable
-      // (or let the user return to .expectedSolved via .compare(.before) / .stepBack).
       next.phase = request.kind.failurePhase
       next.exitAfterCompletionSave = false
       next.exitAfterRecoverySave = false
@@ -472,26 +458,11 @@ public enum SessionReducer {
       commands = [.stopPreview]
     case .compare(let choice):
       guard [.resumeCheck, .storageError].contains(session.phase), session.pendingSave == nil,
-        let progress = session.guideProgress
+        let progress = session.guideProgress, let action = progress.pending
       else { return rejected() }
       next.preview = .idle
       next.playbackID = nil
       commands = [.stopPreview]
-      if progress.isComplete {
-        // Recovering from a failed stepBack out of .expectedSolved.
-        switch choice {
-        case .before:
-          next.failedSaveKind = nil
-          next.phase = .expectedSolved
-          return SessionTransition(session: next, disposition: .accepted, commands: commands)
-        case .uncertain:
-          beginRecovery()
-          return SessionTransition(session: next, disposition: .accepted, commands: commands)
-        case .after:
-          return rejected()
-        }
-      }
-      guard let action = progress.pending else { return rejected() }
       switch choice {
       case .uncertain:
         beginRecovery()
