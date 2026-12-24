@@ -59,6 +59,10 @@ final class CubeSceneModel {
     display(draft: draft, pose: pose, showColorLabels: showColorLabels)
   }
 
+  // Explicit nonisolated deinit avoids Swift 6.2's MainActor deinit back-deploy thunk nesting
+  // bug on iOS 18.5 (libswift_Concurrency TaskLocal::StopLookupScope crash).
+  nonisolated deinit {}
+
   func display(draft: ManualDraft, pose: CubeOrientation, showColorLabels: Bool) {
     display(colors: draft.cells, pose: pose, showColorLabels: showColorLabels)
   }

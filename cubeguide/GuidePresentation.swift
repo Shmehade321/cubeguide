@@ -51,6 +51,8 @@ final class GuidePresentation: GuidePlayback {
     }
   }
 
+  nonisolated deinit {}
+
   func setReduceMotion(_ enabled: Bool) {
     guard reduceMotion != enabled else { return }
     if let preview = controller?.session.preview, preview == .playing || preview == .paused {

@@ -137,6 +137,8 @@ final class CubeOrbitController: NSObject, UIGestureRecognizerDelegate {
     super.init()
   }
 
+  nonisolated deinit {}
+
   func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
     guard !allowsVerticalOrbitStart, let pan = gestureRecognizer as? UIPanGestureRecognizer else {
       return true
@@ -208,10 +210,11 @@ struct CubeSceneView: UIViewRepresentable {
 
   @MainActor
   final class Coordinator {
-    let model: CubeSceneModel
+    var model: CubeSceneModel?
     var orbitController: CubeOrbitController?
     var lastResetToken: Int = 0
     init(model: CubeSceneModel) { self.model = model }
+    nonisolated deinit {}
   }
 
   func makeCoordinator() -> Coordinator {
@@ -219,8 +222,12 @@ struct CubeSceneView: UIViewRepresentable {
   }
 
   func makeUIView(context: Context) -> SCNView {
+    let model =
+      context.coordinator.model
+      ?? CubeSceneModel(draft: draft, pose: pose, showColorLabels: showColorLabels)
+    context.coordinator.model = model
     let (view, orbit) = Self.makeInteractiveView(
-      model: context.coordinator.model, interactive: interactive,
+      model: model, interactive: interactive,
       allowsVerticalOrbitStart: allowsVerticalOrbitStart,
       colorScheme: colorScheme, onOrbitChanged: onOrbitChanged)
     context.coordinator.orbitController = orbit
@@ -324,7 +331,7 @@ struct CubeSceneView: UIViewRepresentable {
   }
 
   func updateUIView(_ view: SCNView, context: Context) {
-    context.coordinator.model.display(draft: draft, pose: pose, showColorLabels: showColorLabels)
+    context.coordinator.model?.display(draft: draft, pose: pose, showColorLabels: showColorLabels)
     context.coordinator.orbitController?.onOrbitChanged = onOrbitChanged
     if context.coordinator.lastResetToken != orbitResetToken {
       context.coordinator.lastResetToken = orbitResetToken
@@ -341,8 +348,9 @@ struct CubeSceneView: UIViewRepresentable {
     view.gestureRecognizers?.forEach { view.removeGestureRecognizer($0) }
     coordinator.orbitController?.onOrbitChanged = nil
     coordinator.orbitController = nil
-    coordinator.model.onBeginPreview = nil
-    coordinator.model.root.removeFromParentNode()
+    coordinator.model?.onBeginPreview = nil
+    coordinator.model?.root.removeFromParentNode()
+    coordinator.model = nil
     view.pointOfView = nil
     view.scene?.rootNode.childNodes.forEach { $0.removeFromParentNode() }
     view.scene = nil

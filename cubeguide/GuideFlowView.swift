@@ -615,6 +615,7 @@ struct GuideSceneSurface: UIViewRepresentable {
     var orbitController: CubeOrbitController?
     var lastResetToken: Int = 0
     var reduceMotion: Bool = false
+    nonisolated deinit {}
   }
 
   func makeCoordinator() -> Coordinator { Coordinator() }

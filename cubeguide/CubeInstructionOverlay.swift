@@ -5,7 +5,7 @@ import UIKit
 /// Kept instance-scoped per `CubeSceneModel` so `SCNGeometry` and `SCNMaterial` are never
 /// shared across independent `SCNScene` / `SCNView` Metal contexts.
 @MainActor
-final class CubeInstructionOverlay {
+struct CubeInstructionOverlay {
   private static let accentColor = UIColor(red: 0.39, green: 0.40, blue: 0.95, alpha: 1)
   private static let emissionColor = UIColor(red: 0.39, green: 0.40, blue: 0.95, alpha: 0.45)
 
