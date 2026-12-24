@@ -474,24 +474,24 @@ public enum SessionReducer {
       guard [.resumeCheck, .storageError].contains(session.phase), session.pendingSave == nil,
         let progress = session.guideProgress
       else { return rejected() }
+      next.preview = .idle
+      next.playbackID = nil
+      commands = [.stopPreview]
       if progress.isComplete {
         // Recovering from a failed stepBack out of .expectedSolved.
         switch choice {
         case .before:
           next.failedSaveKind = nil
           next.phase = .expectedSolved
-          return accepted()
+          return SessionTransition(session: next, disposition: .accepted, commands: commands)
         case .uncertain:
           beginRecovery()
-          return accepted()
+          return SessionTransition(session: next, disposition: .accepted, commands: commands)
         case .after:
           return rejected()
         }
       }
       guard let action = progress.pending else { return rejected() }
-      next.preview = .idle
-      next.playbackID = nil
-      commands = [.stopPreview]
       switch choice {
       case .uncertain:
         beginRecovery()
