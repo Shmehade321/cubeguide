@@ -273,6 +273,7 @@ func cameraCaptureIgnoresStaleTorchCompletions() async throws {
   #expect(!capture.isTorchOn)
 }
 
+@MainActor
 @Test("Camera quality croppedGrid preserves 1-pixel sharpness on high-resolution smooth ramps")
 func cameraQualitySmoothRampDetectsSoftness() throws {
   let width = 1200
