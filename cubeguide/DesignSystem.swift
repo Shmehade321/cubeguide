@@ -43,15 +43,23 @@ extension Color {
   static let appSuccess = Color(
     uiColor: UIColor { traits in
       traits.userInterfaceStyle == .dark
-        ? UIColor(red: 0.133, green: 0.773, blue: 0.369, alpha: 1)
-        : UIColor(red: 0.086, green: 0.639, blue: 0.290, alpha: 1)
+        ? UIColor(red: 0.290, green: 0.871, blue: 0.502, alpha: 1)
+        : UIColor(red: 0.082, green: 0.502, blue: 0.239, alpha: 1)
     })
 
   static let appWarning = Color(
     uiColor: UIColor { traits in
       traits.userInterfaceStyle == .dark
         ? UIColor(red: 0.984, green: 0.749, blue: 0.141, alpha: 1)
-        : UIColor(red: 0.851, green: 0.467, blue: 0.024, alpha: 1)
+        : UIColor(red: 0.706, green: 0.325, blue: 0.035, alpha: 1)
+    })
+
+  /// High-contrast foreground ink for text/icons placed directly on top of `appWarning`.
+  static let appWarningInk = Color(
+    uiColor: UIColor { traits in
+      traits.userInterfaceStyle == .dark
+        ? UIColor(red: 0.059, green: 0.090, blue: 0.165, alpha: 1)
+        : UIColor.white
     })
 }
 

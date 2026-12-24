@@ -8,7 +8,7 @@ public protocol SessionStorage: Actor {
   func loadPreferences() async throws -> AppPreferences
   func savePreferences(_ preferences: AppPreferences, lease: StorageLease) async throws
   func loadDiagnostics() async throws -> [DiagnosticRecord]
-  func appendDiagnostic(_ record: DiagnosticRecord) async throws
+  func appendDiagnostic(_ record: DiagnosticRecord, lease: StorageLease) async throws
 
   func startManual(revision: UInt64, lease: StorageLease) async throws
   func restore() async throws -> SessionRestoration
@@ -21,7 +21,7 @@ public protocol SessionStorage: Actor {
 }
 extension SessionStorage {
   public func loadDiagnostics() async throws -> [DiagnosticRecord] { [] }
-  public func appendDiagnostic(_ record: DiagnosticRecord) async throws {}
+  public func appendDiagnostic(_ record: DiagnosticRecord, lease: StorageLease) async throws {}
 }
 extension SessionStore: SessionStorage {}
 
@@ -54,12 +54,13 @@ public final class SessionController {
   public func recordDiagnostic(
     category: DiagnosticRecord.Category, code: String, summary: String
   ) {
+    guard loadStatus == .ready, let currentLease = lease else { return }
     let record = DiagnosticRecord(category: category, code: code, summary: summary)
     diagnostics = DiagnosticsArchive.bounded(diagnostics + [record])
     let expectedGeneration = generation
     enqueueStorage { [self] in
       guard generation == expectedGeneration else { return }
-      try? await storage.appendDiagnostic(record)
+      try? await storage.appendDiagnostic(record, lease: currentLease)
     }
   }
   @discardableResult public func retryPreferences() -> EventDisposition {
@@ -159,6 +160,7 @@ public final class SessionController {
         let restored = try await storage.restore()
         guard generation == expectedGeneration else { return }
         session = restored.session
+        syncGuideStyleFromPreferences()
         palette = restored.palette
         lease = restored.lease
         pendingScan = restored.pendingScan
@@ -229,6 +231,7 @@ public final class SessionController {
         let restored = try await storage.restore()
         guard generation == expectedGeneration else { return }
         session = restored.session
+        syncGuideStyleFromPreferences()
         palette = restored.palette
         lease = restored.lease
         pendingScan = restored.pendingScan
@@ -323,6 +326,7 @@ public final class SessionController {
   @ObservationIgnored private var lease: StorageLease?
   @ObservationIgnored private var generation = UUID()
   @ObservationIgnored private var storageTail: Task<Void, Never>?
+  @ObservationIgnored private var storageTailID: UUID?
   @ObservationIgnored private var effects: [UUID: Task<Void, Never>] = [:]
   @ObservationIgnored private var solveTask: Task<Void, Never>?
   @ObservationIgnored private var solveRevision: UInt64?
@@ -403,6 +407,7 @@ public final class SessionController {
       // Adopt the actual durable context, which may include a write whose callback failed.
       let workflow = try ScanWorkflow(starting: pending)
       session = restored.session
+      syncGuideStyleFromPreferences()
       palette = restored.palette
       lease = restored.lease
       pendingScan = nil
@@ -454,11 +459,7 @@ public final class SessionController {
       preferencesStatus = .idle
       diagnostics = restoredDiagnostics
       session = restored.session
-      if session.guideProgress == nil {
-        session = SessionReducer.reduce(
-          session, event: .setGuideStyle(restoredPreferences.guideStyle)
-        ).session
-      }
+      syncGuideStyleFromPreferences()
       palette = restored.palette
       pendingScan = restored.pendingScan
       scanWorkflow = restored.pendingScan.map { ScanWorkflow(restoring: $0) }
@@ -530,7 +531,10 @@ public final class SessionController {
         session, event: .setGuideStyle(preferences.guideStyle)
       ).session
     }
-    if case .manualStarted = event { palette = nil }
+    if case .manualStarted = event {
+      palette = nil
+      syncGuideStyleFromPreferences()
+    }
     if let draft = session.draft { palette = draft.palette }
     if transition.commands.contains(where: {
       if case .deleteLocalData = $0 { return true }
@@ -716,6 +720,12 @@ public final class SessionController {
     }
   }
 
+  private func syncGuideStyleFromPreferences() {
+    // Updates Session.guideStyle for future plans without altering an already-active guideProgress.style.
+    let transition = SessionReducer.reduce(session, event: .setGuideStyle(preferences.guideStyle))
+    if transition.disposition == .accepted { session = transition.session }
+  }
+
   private func receive(_ event: SessionEvent, error: (any Error)? = nil) {
     if send(event) == .accepted { lastError = error }
   }
@@ -727,9 +737,14 @@ public final class SessionController {
       await previous?.value
       await operation()
       effects[id] = nil
+      if storageTailID == id {
+        storageTail = nil
+        storageTailID = nil
+      }
     }
     effects[id] = task
     storageTail = task
+    storageTailID = id
   }
 
   // Deterministic test drain includes follow-up preparation writes emitted by acknowledgements.

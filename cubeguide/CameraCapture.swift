@@ -49,13 +49,18 @@ final class CameraCapture: NSObject, ScanCamera {
   }
 
   isolated deinit {
+    startupTask?.cancel()
+    processingTask?.cancel()
+    sessionWorker.setTorch(false) { _ in }
+    sessionWorker.stop()
     for token in notificationTokens { NotificationCenter.default.removeObserver(token) }
   }
 
   func toggleTorch() {
     let desired = !isTorchOn
-    let applied = sessionWorker.setTorch(desired)
-    isTorchOn = applied ? desired : false
+    sessionWorker.setTorch(desired) { [weak self] actual in
+      Task { @MainActor in self?.isTorchOn = actual }
+    }
   }
 
   func focus(at normalizedPoint: CGPoint) {
@@ -81,14 +86,15 @@ final class CameraCapture: NSObject, ScanCamera {
         return
       }
       do {
-        try await sessionWorker.start()
+        let torchAvailable = try await sessionWorker.start()
         // stop() already stopped the worker; a newer start() owns the running session.
         guard !Task.isCancelled else { return }
         guard cameraEvent != nil else {
+          sessionWorker.setTorch(false) { _ in }
           sessionWorker.stop()
           return
         }
-        hasTorch = sessionWorker.supportsTorch
+        hasTorch = torchAvailable
         startupTask = nil
         event(.ready)
       } catch {
@@ -149,9 +155,9 @@ final class CameraCapture: NSObject, ScanCamera {
     processingTask?.cancel()
     processingTask = nil
     cameraEvent = nil
-    if isTorchOn {
-      _ = sessionWorker.setTorch(false)
-      isTorchOn = false
+    isTorchOn = false
+    if hasTorch {
+      sessionWorker.setTorch(false) { _ in }
     }
     sessionWorker.stop()
   }
@@ -172,6 +178,7 @@ final class CameraCapture: NSObject, ScanCamera {
       try Task.checkCancellation()
       return try CameraImageProcessor.process(data, slot: slot, corners: corners)
     }.value
+    try Task.checkCancellation()
     guard frozenImage != nil else { throw CancellationError() }
     qualityHints = result.quality.hints
     return result.face
@@ -182,13 +189,17 @@ final class CameraCapture: NSObject, ScanCamera {
     processingTask?.cancel()
     processingTask = nil
     isTorchOn = false
+    if hasTorch {
+      sessionWorker.setTorch(false) { _ in }
+    }
     cameraEvent?(.interrupted(.cameraUnavailable))
     cameraEvent = nil
   }
 
   private func activeInterfaceOrientation() -> UIInterfaceOrientation {
-    UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.interfaceOrientation }
-      .first ?? .portrait
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let active = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+    return active?.interfaceOrientation ?? .portrait
   }
 }
 
@@ -220,17 +231,17 @@ struct CaptureAttemptGuard {
 
 protocol CameraSessionControlling: AnyObject, Sendable {
   nonisolated var session: AVCaptureSession { get }
-  nonisolated var supportsTorch: Bool { get }
-  nonisolated func start() async throws
+  nonisolated func start() async throws -> Bool
   nonisolated func stop()
-  nonisolated func setTorch(_ enabled: Bool) -> Bool
+  nonisolated func setTorch(_ enabled: Bool, completion: @escaping @Sendable (Bool) -> Void)
   nonisolated func focus(at normalizedPoint: CGPoint)
   nonisolated func capture(delegate: AVCapturePhotoCaptureDelegate, rotationAngle: CGFloat)
 }
 
 extension CameraSessionControlling {
-  nonisolated var supportsTorch: Bool { false }
-  nonisolated func setTorch(_ enabled: Bool) -> Bool { false }
+  nonisolated func setTorch(_ enabled: Bool, completion: @escaping @Sendable (Bool) -> Void) {
+    completion(false)
+  }
   nonisolated func focus(at normalizedPoint: CGPoint) {}
 }
 
@@ -242,17 +253,14 @@ private final class CameraSessionWorker: CameraSessionControlling, @unchecked Se
   nonisolated(unsafe) private var configured = false
   nonisolated(unsafe) private var device: AVCaptureDevice?
 
-  nonisolated var supportsTorch: Bool {
-    queue.sync { device?.hasTorch == true && device?.isTorchModeSupported(.on) == true }
-  }
-
-  nonisolated func start() async throws {
+  nonisolated func start() async throws -> Bool {
     try await withCheckedThrowingContinuation { continuation in
       queue.async { [self] in
         do {
           try configureIfNeeded()
           if !session.isRunning { session.startRunning() }
-          continuation.resume()
+          let torchSupported = device?.hasTorch == true && device?.isTorchModeSupported(.on) == true
+          continuation.resume(returning: torchSupported)
         } catch {
           continuation.resume(throwing: error)
         }
@@ -266,14 +274,22 @@ private final class CameraSessionWorker: CameraSessionControlling, @unchecked Se
     }
   }
 
-  nonisolated func setTorch(_ enabled: Bool) -> Bool {
-    queue.sync { [self] in
-      guard let device, device.hasTorch, device.isTorchModeSupported(enabled ? .on : .off),
+  nonisolated func setTorch(_ enabled: Bool, completion: @escaping @Sendable (Bool) -> Void) {
+    queue.async { [self] in
+      guard let device, device.hasTorch else {
+        completion(false)
+        return
+      }
+      let target: AVCaptureDevice.TorchMode = enabled ? .on : .off
+      guard device.isTorchModeSupported(target),
         (try? device.lockForConfiguration()) != nil
-      else { return false }
+      else {
+        completion(device.torchMode == .on)
+        return
+      }
       defer { device.unlockForConfiguration() }
-      device.torchMode = enabled ? .on : .off
-      return true
+      device.torchMode = target
+      completion(device.torchMode == .on)
     }
   }
 
@@ -284,9 +300,13 @@ private final class CameraSessionWorker: CameraSessionControlling, @unchecked Se
       let clamped = CGPoint(
         x: min(1, max(0, normalizedPoint.x)),
         y: min(1, max(0, normalizedPoint.y)))
-      if device.isFocusPointOfInterestSupported, device.isFocusModeSupported(.autoFocus) {
+      if device.isFocusPointOfInterestSupported {
         device.focusPointOfInterest = clamped
-        device.focusMode = .autoFocus
+        if device.isFocusModeSupported(.continuousAutoFocus) {
+          device.focusMode = .continuousAutoFocus
+        } else if device.isFocusModeSupported(.autoFocus) {
+          device.focusMode = .autoFocus
+        }
       }
       if device.isExposurePointOfInterestSupported,
         device.isExposureModeSupported(.continuousAutoExposure)
@@ -294,6 +314,7 @@ private final class CameraSessionWorker: CameraSessionControlling, @unchecked Se
         device.exposurePointOfInterest = clamped
         device.exposureMode = .continuousAutoExposure
       }
+      device.isSubjectAreaChangeMonitoringEnabled = true
     }
   }
 
@@ -339,6 +360,7 @@ private final class CameraSessionWorker: CameraSessionControlling, @unchecked Se
     if captureDevice.isExposureModeSupported(.continuousAutoExposure) {
       captureDevice.exposureMode = .continuousAutoExposure
     }
+    captureDevice.isSubjectAreaChangeMonitoringEnabled = true
   }
 }
 
@@ -488,12 +510,12 @@ enum CameraImageProcessor {
       width: width, height: height, sourceOrientation: recordedOrientation,
       sourceMirrored: recordedMirroring,
       corners: corners, pose: pose, samplingVersion: "homography-srgb-d65-v1")
-    let croppedRGB = CameraQuality.croppedRegion(
+    let cropped = CameraQuality.croppedGrid(
       rgb: rgb, width: width, height: height, corners: corners)
     return try Result(
       image: image,
       face: ScanFace(slot: slot, measurements: measurements, metadata: metadata),
-      quality: CameraQuality.assess(croppedRGB))
+      quality: CameraQuality.assess(cropped.rgb, width: cropped.width, height: cropped.height))
   }
 }
 
@@ -512,38 +534,50 @@ enum CameraQuality {
   nonisolated static func croppedRegion(
     rgb: [UInt8], width: Int, height: Int, corners: [ImagePoint]
   ) -> [UInt8] {
+    croppedGrid(rgb: rgb, width: width, height: height, corners: corners).rgb
+  }
+
+  nonisolated static func croppedGrid(
+    rgb: [UInt8], width: Int, height: Int, corners: [ImagePoint]
+  ) -> (rgb: [UInt8], width: Int, height: Int) {
     guard width > 0, height > 0, rgb.count == width * height * 3, corners.count == 4 else {
-      return rgb
+      return (rgb, width, height)
     }
     let minX = max(0, Int(floor((corners.map(\.x).min() ?? 0) * Double(width))))
     let maxX = min(width - 1, Int(ceil((corners.map(\.x).max() ?? 1) * Double(width))) - 1)
     let minY = max(0, Int(floor((corners.map(\.y).min() ?? 0) * Double(height))))
     let maxY = min(height - 1, Int(ceil((corners.map(\.y).max() ?? 1) * Double(height))) - 1)
-    guard maxX > minX, maxY > minY else { return rgb }
-    // Downsample stride for fast, deterministic assessment on high-res photos.
+    guard maxX > minX, maxY > minY else { return (rgb, width, height) }
+    // Sample consecutive pixel pairs per strided row so 1-pixel sharpness is preserved without
+    // scanning millions of pixels or measuring across row wraps.
     let step = max(1, min(maxX - minX, maxY - minY) / 120)
+    let xs = Array(stride(from: minX, through: maxX, by: step))
+    let ys = Array(stride(from: minY, through: maxY, by: step))
     var cropped: [UInt8] = []
-    cropped.reserveCapacity(((maxY - minY) / step + 1) * ((maxX - minX) / step + 1) * 3)
-    for y in stride(from: minY, through: maxY, by: step) {
+    cropped.reserveCapacity(ys.count * xs.count * 3)
+    for y in ys {
       let rowOffset = y * width * 3
-      for x in stride(from: minX, through: maxX, by: step) {
+      for x in xs {
         let idx = rowOffset + x * 3
         cropped.append(rgb[idx])
         cropped.append(rgb[idx + 1])
         cropped.append(rgb[idx + 2])
       }
     }
-    return cropped.count >= 6 ? cropped : rgb
+    return cropped.count >= 6 ? (cropped, xs.count, ys.count) : (rgb, width, height)
   }
 
   /// Advisory thresholds only. They never accept or reject a face; corpus qualification must
   /// calibrate any future blocking policy.
-  nonisolated static func assess(_ rgb: [UInt8]) -> CameraQualityAssessment {
+  nonisolated static func assess(_ rgb: [UInt8], width: Int? = nil, height: Int? = nil)
+    -> CameraQualityAssessment
+  {
     guard rgb.count >= 6, rgb.count.isMultiple(of: 3) else {
       return CameraQualityAssessment(hints: ["Retake the picture; the image could not be checked."])
     }
+    let pixelCount = rgb.count / 3
     var luminances: [Double] = []
-    luminances.reserveCapacity(rgb.count / 3)
+    luminances.reserveCapacity(pixelCount)
     var clipped = 0
     for offset in stride(from: 0, to: rgb.count, by: 3) {
       let value = (0.2126 * Double(rgb[offset]) + 0.7152 * Double(rgb[offset + 1])
@@ -553,8 +587,22 @@ enum CameraQuality {
     }
     let mean = luminances.reduce(0, +) / Double(luminances.count)
     let deviation = sqrt(luminances.reduce(0) { $0 + pow($1 - mean, 2) } / Double(luminances.count))
-    let adjacentChange = zip(luminances, luminances.dropFirst()).reduce(0) { $0 + abs($1.0 - $1.1) }
-      / Double(max(1, luminances.count - 1))
+    let adjacentChange: Double
+    if let w = width, let h = height, w > 1, h > 0, w * h == luminances.count {
+      var sum = 0.0
+      var count = 0
+      for y in 0..<h {
+        let base = y * w
+        for x in 0..<(w - 1) {
+          sum += abs(luminances[base + x] - luminances[base + x + 1])
+          count += 1
+        }
+      }
+      adjacentChange = sum / Double(max(1, count))
+    } else {
+      adjacentChange = zip(luminances, luminances.dropFirst()).reduce(0) { $0 + abs($1.0 - $1.1) }
+        / Double(max(1, luminances.count - 1))
+    }
     var hints: [String] = []
     if mean < 0.16 { hints.append("Add more even light before accepting this face.") }
     if mean > 0.90 { hints.append("Reduce direct light before accepting this face.") }
@@ -569,23 +617,23 @@ enum CameraQuality {
 
 struct CameraPreview: UIViewRepresentable {
   let session: AVCaptureSession
-  var onFocusPoint: ((CGPoint) -> Void)? = nil
+  var onFocusTap: ((_ devicePoint: CGPoint, _ viewPoint: CGPoint) -> Void)? = nil
 
   final class Coordinator: NSObject {
-    var onFocusPoint: ((CGPoint) -> Void)?
+    var onFocusTap: ((_ devicePoint: CGPoint, _ viewPoint: CGPoint) -> Void)?
     weak var previewView: PreviewView?
 
     @objc func handleTap(_ gesture: UITapGestureRecognizer) {
       guard let previewView, let layer = previewView.layerView else { return }
       let location = gesture.location(in: previewView)
       let devicePoint = layer.captureDevicePointConverted(fromLayerPoint: location)
-      onFocusPoint?(devicePoint)
+      onFocusTap?(devicePoint, location)
     }
   }
 
   func makeCoordinator() -> Coordinator {
     let coordinator = Coordinator()
-    coordinator.onFocusPoint = onFocusPoint
+    coordinator.onFocusTap = onFocusTap
     return coordinator
   }
 
@@ -601,7 +649,7 @@ struct CameraPreview: UIViewRepresentable {
   }
 
   func updateUIView(_ uiView: PreviewView, context: Context) {
-    context.coordinator.onFocusPoint = onFocusPoint
+    context.coordinator.onFocusTap = onFocusTap
     uiView.updateVideoRotation()
   }
 }

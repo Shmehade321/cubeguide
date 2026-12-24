@@ -47,23 +47,34 @@ func stepBackLifecycle() throws {
   #expect(rewound.phase == .guide && rewound.guideProgress?.acknowledgedActions == 0)
   #expect(rewound.aligned)
 
-  // Also allow stepping back from expectedSolved to review the final move.
+  // Also allow stepping back from expectedSolved to review the final move,
+  // and recover cleanly if that save fails instead of deadlocking in .storageError.
   let completed = try finishedGuide()
   let count = try #require(completed.guideProgress?.actions.count)
   let fromSolved = apply(completed, .stepBack)
   #expect(fromSolved.disposition == .accepted)
   let solvedBackSave = try #require(fromSolved.session.pendingSave)
   #expect(solvedBackSave.progress.acknowledgedActions == count - 1)
+  let failedBack = apply(fromSolved.session, .persistFailed(solvedBackSave.id))
+  #expect(failedBack.session.phase == .storageError)
+  let returnedToSolved = apply(failedBack.session, .compare(.before))
+  #expect(returnedToSolved.disposition == .accepted)
+  #expect(returnedToSolved.session.phase == .expectedSolved)
+  let retriedBack = apply(failedBack.session, .stepBack)
+  #expect(retriedBack.disposition == .accepted)
+  #expect(retriedBack.session.pendingSave?.progress.acknowledgedActions == count - 1)
 }
 
-@Test("Diagnostics store enforces 20-record cap, persists across reopen, and clears on delete")
+@Test("Diagnostics store enforces 20-record cap, lease check, size trimming, persists across reopen, and clears on delete")
 func diagnosticsBoundedLifecycle() async throws {
   let directory = try storeDirectory()
   defer { try? FileManager.default.removeItem(at: directory) }
   let store = SessionStore(directory: directory)
+  let lease = await store.currentLease()
   for index in 1...25 {
     try await store.appendDiagnostic(
-      DiagnosticRecord(category: .solver, code: "code_\(index)", summary: "Event \(index)"))
+      DiagnosticRecord(category: .solver, code: "code_\(index)", summary: "Event \(index)"),
+      lease: lease)
   }
   let loaded = try await store.loadDiagnostics()
   #expect(loaded.count == DiagnosticsArchive.maximumRecords)
@@ -73,8 +84,18 @@ func diagnosticsBoundedLifecycle() async throws {
   let reopened = SessionStore(directory: directory)
   #expect(try await reopened.loadDiagnostics() == loaded)
 
-  let lease = await store.currentLease()
+  // Trimming loop catches ArchiveError.sizeLimit and drops oldest records until it fits.
+  let compact = try DiagnosticsArchive.encode(loaded, maximumBytes: 600)
+  let decodedCompact = try DiagnosticsArchive.decode(compact)
+  #expect(decodedCompact.count < loaded.count)
+  #expect(decodedCompact.last?.code == "code_25")
+
   _ = try await store.delete(lease: lease)
+  await #expect(throws: SessionStoreError.staleLease) {
+    try await store.appendDiagnostic(
+      DiagnosticRecord(category: .storage, code: "after_delete", summary: "Must fail"),
+      lease: lease)
+  }
   #expect(try await reopened.loadDiagnostics().isEmpty)
   #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
 }
@@ -91,7 +112,7 @@ func legacyPreferencesBackwardsCompatibility() throws {
   #expect(decoded.guideStyle == .direct)
 }
 
-@Test("ScanDraft confirmingAll clears flagged stickers in one atomic revision")
+@Test("ScanDraft confirmingAll clears flagged stickers and swappingOrAssigningCenter swaps cleanly")
 func scanDraftConfirmAll() throws {
   var draft = ScanDraft(revision: 1)
   let palette = CenterPalette.standardWestern
@@ -133,4 +154,9 @@ func scanDraftConfirmAll() throws {
   let reclassified = try confirmed.classify(using: strictPolicy)
   #expect(!reclassified.needsReview)
   #expect(try reclassified.canonicalFacelets() == .solved)
+
+  // Swapping centers between .front (green) and .up (white) succeeds atomically.
+  let swapped = try confirmed.swappingOrAssigningCenter(.white, to: .front)
+  #expect(swapped.faces[Int(Face.front.rawValue)]?.centerName == .white)
+  #expect(swapped.faces[Int(Face.up.rawValue)]?.centerName == .green)
 }

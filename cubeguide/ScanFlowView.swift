@@ -14,6 +14,7 @@ struct ScanFlowView: View {
   @State private var selectedReviewFace: Face = .front
   @State private var reviewBrush: CubeColor = .white
   @State private var focusIndicator: CGPoint?
+  @State private var focusIndicatorTask: Task<Void, Never>?
   @State private var cropCorners = CameraImageProcessor.defaultCorners().map {
     CGPoint(x: $0.x, y: $0.y)
   }
@@ -97,7 +98,12 @@ struct ScanFlowView: View {
       ForEach(CubeColor.allCases, id: \.rawValue) { color in
         Button(color.title) {
           if let face = choosingReviewCenter {
-            controller.sendScan(.correct(face, .center(color)))
+            let result = controller.sendScan(.swapOrAssignCenter(face, color))
+            if case .rejected = result {
+              HapticFeedback.warning(
+                enabled: controller.preferences.haptics,
+                effectsEnabled: controller.preferences.effects)
+            }
           }
           choosingReviewCenter = nil
         }
@@ -148,7 +154,10 @@ struct ScanFlowView: View {
     }
     .onAppear { if workflow?.review != nil { resetReview() } }
     .onChange(of: workflow?.review) { _, _ in acceptError = nil }
-    .onDisappear { cropTask?.cancel() }
+    .onDisappear {
+      cropTask?.cancel()
+      focusIndicatorTask?.cancel()
+    }
   }
 
   private var scanningStage: some View {
@@ -176,7 +185,7 @@ struct ScanFlowView: View {
               Image(systemName: camera.isTorchOn ? "bolt.fill" : "bolt.slash")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(camera.isTorchOn ? Color.black : Color.white)
-                .frame(width: 40, height: 40)
+                .frame(width: 44, height: 44)
                 .background(
                   camera.isTorchOn ? Color.yellow : Color.white.opacity(0.16),
                   in: Circle())
@@ -186,9 +195,16 @@ struct ScanFlowView: View {
           }
         }
 
-        CameraPreview(session: camera.session) { point in
-          camera.focus(at: point)
+        CameraPreview(session: camera.session) { devicePoint, viewPoint in
+          camera.focus(at: devicePoint)
           HapticFeedback.selection(enabled: controller.preferences.haptics)
+          focusIndicator = viewPoint
+          focusIndicatorTask?.cancel()
+          focusIndicatorTask = Task {
+            try? await Task.sleep(for: .milliseconds(900))
+            guard !Task.isCancelled else { return }
+            focusIndicator = nil
+          }
         }
         .frame(height: 340)
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -209,17 +225,8 @@ struct ScanFlowView: View {
                   .position(focusIndicator)
               }
             }
-            .contentShape(Rectangle())
-            .simultaneousGesture(
-              SpatialTapGesture().onEnded { value in
-                focusIndicator = value.location
-                Task {
-                  try? await Task.sleep(for: .milliseconds(900))
-                  focusIndicator = nil
-                }
-              }
-            )
           }
+          .allowsHitTesting(false)
         }
         .accessibilityHidden(true)
 
@@ -584,26 +591,45 @@ struct ScanFlowView: View {
     let related = relatedCells(current)
     let remaining = current?.stickers.filter(\.needsReview).count ?? 0
     let autoCount = 54 - remaining
+    let hasValidationIssues = controller.scanValidationIssues != nil
+    let allClear = current != nil && remaining == 0 && !hasValidationIssues
 
     VStack(alignment: .leading, spacing: 10) {
       HStack {
         Text("Review all six faces").font(.title3.bold())
         Spacer()
-        Text(remaining == 0 ? "All 54 clear" : "\(remaining) to check")
+        if current == nil {
+          Text("Unavailable")
+            .font(.caption.weight(.bold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Color.appWarning.opacity(0.16), in: Capsule())
+            .foregroundStyle(Color.appWarning)
+        } else {
+          Text(
+            hasValidationIssues
+              ? "Check colors"
+              : (remaining == 0 ? "All 54 clear" : "\(remaining) to check")
+          )
           .font(.caption.weight(.bold))
           .padding(.horizontal, 10)
           .padding(.vertical, 4)
           .background(
-            remaining == 0 ? Color.appSuccess.opacity(0.16) : Color.appWarning.opacity(0.16),
+            allClear ? Color.appSuccess.opacity(0.16) : Color.appWarning.opacity(0.16),
             in: Capsule()
           )
-          .foregroundStyle(remaining == 0 ? Color.appSuccess : Color.appWarning)
+          .foregroundStyle(allClear ? Color.appSuccess : Color.appWarning)
+        }
       }
       HStack(spacing: 10) {
         Text(
-          remaining == 0
-            ? "All six faces are confirmed. Tap below to solve your cube."
-            : "\(autoCount) of 54 stickers classified automatically. Tap amber badges to paint or confirm."
+          current == nil
+            ? "Could not classify this scan. Assign centers manually or retake any face."
+            : (hasValidationIssues
+              ? "Review the highlighted faces below so every color appears nine times."
+              : (remaining == 0
+                ? "All six faces are confirmed. Tap below to solve your cube."
+                : "\(autoCount) of 54 stickers classified automatically. Tap amber badges to paint or confirm."))
         )
         .font(.caption)
         .foregroundStyle(.secondary)
@@ -616,6 +642,7 @@ struct ScanFlowView: View {
           .font(.caption.weight(.bold))
           .buttonStyle(.bordered)
           .controlSize(.small)
+          .frame(minHeight: 44)
           .disabled(saving)
           .accessibilityIdentifier("scan.confirmAll")
         }
@@ -649,7 +676,7 @@ struct ScanFlowView: View {
             .frame(width: 34, height: 34)
             Text(face.code).font(.caption2.bold())
           }
-          .frame(maxWidth: .infinity)
+          .frame(maxWidth: .infinity, minHeight: 54)
           .padding(.vertical, 6)
           .background(
             active ? Color.appAccentSoft : Color.appSurface,
@@ -660,9 +687,10 @@ struct ScanFlowView: View {
           .overlay(alignment: .topTrailing) {
             if faceFlagged > 0 {
               Text("\(faceFlagged)")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 16, height: 16)
+                .font(.caption2.weight(.bold))
+                .minimumScaleFactor(0.7)
+                .foregroundStyle(Color.appWarningInk)
+                .frame(width: 18, height: 18)
                 .background(Color.appWarning, in: Circle())
                 .offset(x: 4, y: -4)
             }
@@ -670,6 +698,7 @@ struct ScanFlowView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(face.title) face, \(faceFlagged) stickers to review")
+        .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityIdentifier("scan.faceTab.\(face.code)")
       }
     }
@@ -806,90 +835,98 @@ struct ScanFlowView: View {
               }
             }
             .aspectRatio(1, contentMode: .fit)
-            .overlay(alignment: .topTrailing) {
-              if needsCheck {
-                Image(systemName: "questionmark.circle.fill")
-                  .font(.caption)
-                  .foregroundStyle(.white, Color.appWarning)
-                  .padding(4)
-                  .accessibilityHidden(true)
+              .overlay(alignment: .topTrailing) {
+                if needsCheck {
+                  Image(systemName: "questionmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(Color.appWarningInk, Color.appWarning)
+                    .padding(4)
+                    .accessibilityHidden(true)
+                }
               }
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(
+              stickerLabel(face, index: index, sticker: sticker, flagged: needsCheck))
+            .accessibilityIdentifier("scan.sticker.\(face.code).\(index)")
           }
-          .buttonStyle(.plain)
-          .accessibilityLabel(
-            stickerLabel(face, index: index, sticker: sticker, flagged: needsCheck))
-          .accessibilityIdentifier("scan.sticker.\(face.code).\(index)")
+        }
+        .frame(maxWidth: 240)
+
+        // Compact brush palette bar
+        HStack(spacing: 6) {
+          ForEach(CubeColor.allCases, id: \.rawValue) { color in
+            let selected = reviewBrush == color
+            Button {
+              reviewBrush = color
+              HapticFeedback.selection(enabled: controller.preferences.haptics)
+            } label: {
+              Text(String(color.title.prefix(1)))
+                .font(.caption.weight(.bold))
+                .foregroundStyle(color.labelForeground)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(color.swatch, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                  RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(selected ? Color.accentColor : Color.primary.opacity(0.18), lineWidth: selected ? 3 : 1)
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(color.title) paint brush")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("scan.brush.\(color.rawValue)")
+          }
         }
       }
-      .frame(maxWidth: 240)
+      .card()
+    }
+  }
 
-      // Compact brush palette bar
-      HStack(spacing: 6) {
-        ForEach(CubeColor.allCases, id: \.rawValue) { color in
-          let selected = reviewBrush == color
-          Button {
-            reviewBrush = color
-            HapticFeedback.selection(enabled: controller.preferences.haptics)
-          } label: {
-            Text(String(color.title.prefix(1)))
-              .font(.caption.weight(.bold))
-              .foregroundStyle(color.labelForeground)
-              .frame(maxWidth: .infinity, minHeight: 38)
-              .background(color.swatch, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-              .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                  .stroke(selected ? Color.accentColor : Color.primary.opacity(0.18), lineWidth: selected ? 3 : 1)
-              )
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel("\(color.title) paint brush")
-          .accessibilityIdentifier("scan.brush.\(color.rawValue)")
-        }
+  private struct CropEditor: View {
+    private static let space = "cropEditor"
+    let image: UIImage
+    @Binding var corners: [CGPoint]
+    let quarterTurns: Int
+    let commit: () -> Void
+
+    var body: some View {
+      GeometryReader { proxy in editor(in: proxy.size) }
+    }
+
+    private func editor(in size: CGSize) -> some View {
+      let rect = fittedRect(in: size)
+      let swapped = quarterTurns % 2 == 1
+      let unrotW = swapped ? rect.height : rect.width
+      let unrotH = swapped ? rect.width : rect.height
+      return ZStack(alignment: .topLeading) {
+        Image(uiImage: image).resizable()
+          .frame(width: unrotW, height: unrotH)
+          .rotationEffect(.degrees(Double(quarterTurns % 4) * 90))
+          .position(x: rect.midX, y: rect.midY)
+        outline(in: rect)
+        ForEach(corners.indices, id: \.self) { index in handle(index, in: rect) }
       }
+      .coordinateSpace(.named(Self.space))
+      .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
-    .card()
-  }
-}
 
-private struct CropEditor: View {
-  private static let space = "cropEditor"
-  let image: UIImage
-  @Binding var corners: [CGPoint]
-  let quarterTurns: Int
-  let commit: () -> Void
-
-  var body: some View {
-    GeometryReader { proxy in editor(in: proxy.size) }
-  }
-
-  private func editor(in size: CGSize) -> some View {
-    let rect = fittedRect(in: size)
-    return ZStack(alignment: .topLeading) {
-      Image(uiImage: image).resizable().scaledToFit()
-        .rotationEffect(.degrees(Double(quarterTurns % 4) * 90))
-        .frame(width: size.width, height: size.height)
-      outline(in: rect)
-      ForEach(corners.indices, id: \.self) { index in handle(index, in: rect) }
+    private func outline(in rect: CGRect) -> some View {
+      Path { path in
+        guard corners.count == 4 else { return }
+        path.move(to: displayPoint(corners[0], in: rect))
+        for corner in corners.dropFirst() { path.addLine(to: displayPoint(corner, in: rect)) }
+        path.closeSubpath()
+      }
+      .stroke(.yellow, style: StrokeStyle(lineWidth: 3, lineJoin: .round))
     }
-    .coordinateSpace(.named(Self.space))
-    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-  }
 
-  private func outline(in rect: CGRect) -> some View {
-    Path { path in
-      guard corners.count == 4 else { return }
-      path.move(to: displayPoint(corners[0], in: rect))
-      for corner in corners.dropFirst() { path.addLine(to: displayPoint(corner, in: rect)) }
-      path.closeSubpath()
-    }
-    .stroke(.yellow, style: StrokeStyle(lineWidth: 3, lineJoin: .round))
-  }
-
-  private func handle(_ index: Int, in rect: CGRect) -> some View {
-    Circle().fill(.yellow).overlay(Circle().stroke(.black, lineWidth: 2))
-      .frame(width: 34, height: 34)
-      .contentShape(Rectangle().inset(by: -10))
+    private func handle(_ index: Int, in rect: CGRect) -> some View {
+      ZStack {
+        Circle().fill(.yellow).overlay(Circle().stroke(.black, lineWidth: 2))
+          .frame(width: 32, height: 32)
+      }
+      .frame(width: 44, height: 44)
+      .contentShape(Rectangle())
       .gesture(drag(index, in: rect))
       .accessibilityLabel("\(cornerName(index)) crop corner")
       .accessibilityHint("Drag to the matching corner of the cube face")
@@ -898,7 +935,7 @@ private struct CropEditor: View {
       .accessibilityAction(named: "Move up") { moveDisplayCorner(index, dx: 0, dy: -0.02) }
       .accessibilityAction(named: "Move down") { moveDisplayCorner(index, dx: 0, dy: 0.02) }
       .position(displayPoint(corners[index], in: rect))
-  }
+    }
 
   private func drag(_ index: Int, in rect: CGRect) -> some Gesture {
     DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space))

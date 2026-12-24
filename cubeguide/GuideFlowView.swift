@@ -37,6 +37,25 @@ struct GuideFlowView: View {
       if let action = controller.session.pendingAction {
         stageCard(action)
         controlsCard(action)
+      } else if controller.session.phase == .storageError {
+        VStack(alignment: .leading, spacing: 12) {
+          Text("Couldn't save your step").font(.title3.bold())
+          Text("Your previous progress is unchanged. Retry stepping back or return to the completion check.")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+          CTAButton("Retry back to last step", symbol: "chevron.backward", identifier: "guide.retryStepBack", kind: .primary) {
+            controller.send(.stepBack)
+          }
+          CTAButton("Return to completion check", identifier: "guide.returnToSolved", kind: .secondary) {
+            controller.send(.compare(.before))
+          }
+        }
+        .card()
+      } else if isSavingStep {
+        ProgressView("Updating step…")
+          .frame(maxWidth: .infinity)
+          .padding(.vertical, 32)
+          .card()
       }
       if controller.session.phase == .guide {
         Button {
@@ -179,6 +198,7 @@ struct GuideFlowView: View {
             orbitResetToken: orbitResetToken,
             onOrbitChanged: { isOrbited = $0 }
           )
+          .id(ObjectIdentifier(scene))
           .frame(height: 224)
           .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
           .accessibilityLabel("Cube demonstration")
@@ -189,9 +209,9 @@ struct GuideFlowView: View {
               orbitResetToken &+= 1
               isOrbited = false
             }
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
             .background(.ultraThinMaterial, in: Capsule())
             .padding(8)
             .accessibilityIdentifier("guide.resetAngle")
@@ -378,6 +398,7 @@ struct GuideSceneSurface: UIViewRepresentable {
 
   @MainActor
   final class Coordinator {
+    weak var model: CubeSceneModel?
     var orbitController: CubeOrbitController?
     var lastResetToken: Int = 0
   }
@@ -386,7 +407,8 @@ struct GuideSceneSurface: UIViewRepresentable {
 
   func makeUIView(context: Context) -> SCNView {
     let (view, orbit) = CubeSceneView.makeInteractiveView(
-      model: model, interactive: true, onOrbitChanged: onOrbitChanged)
+      model: model, interactive: true, colorScheme: colorScheme, onOrbitChanged: onOrbitChanged)
+    context.coordinator.model = model
     context.coordinator.orbitController = orbit
     context.coordinator.lastResetToken = orbitResetToken
     model.onBeginPreview = { [weak orbit] in
@@ -397,6 +419,7 @@ struct GuideSceneSurface: UIViewRepresentable {
 
   func updateUIView(_ view: SCNView, context: Context) {
     model.setColorLabels(showColorLabels)
+    context.coordinator.orbitController?.onOrbitChanged = onOrbitChanged
     if context.coordinator.lastResetToken != orbitResetToken {
       context.coordinator.lastResetToken = orbitResetToken
       context.coordinator.orbitController?.reset(animated: true)
@@ -407,6 +430,12 @@ struct GuideSceneSurface: UIViewRepresentable {
   }
 
   static func dismantleUIView(_ view: SCNView, coordinator: Coordinator) {
+    view.gestureRecognizers?.forEach { view.removeGestureRecognizer($0) }
+    coordinator.orbitController?.onOrbitChanged = nil
+    coordinator.orbitController = nil
+    coordinator.model?.onBeginPreview = nil
+    coordinator.model?.root.removeFromParentNode()
+    view.pointOfView = nil
     view.scene?.rootNode.childNodes.forEach { $0.removeFromParentNode() }
     view.scene = nil
     view.isHidden = true

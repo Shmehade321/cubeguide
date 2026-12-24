@@ -69,6 +69,17 @@ def build_svg():
             tiles.append(f'    <polygon points="{pts_str(left_pts)}" fill="{left_fill}"/>')
             tiles.append(f'    <polygon points="{pts_str(right_pts)}" fill="{right_fill}"/>')
 
+    arc_cx, arc_cy, arc_r = 512.0, 512.0, 374.0
+    a0, a1 = math.radians(178.0), math.radians(266.0)
+    sx, sy = arc_cx + arc_r * math.cos(a0), arc_cy + arc_r * math.sin(a0)
+    ex, ey = arc_cx + arc_r * math.cos(a1), arc_cy + arc_r * math.sin(a1)
+    tx, ty = -math.sin(a1), math.cos(a1)
+    nx, ny = math.cos(a1), math.sin(a1)
+    tip = (ex + tx * 28.0, ey + ty * 28.0)
+    b1 = (ex - tx * 22.0 + nx * 24.0, ey - ty * 22.0 + ny * 24.0)
+    b2 = (ex - tx * 22.0 - nx * 24.0, ey - ty * 22.0 - ny * 24.0)
+    arrow_pts = pts_str([tip, b1, b2])
+
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
@@ -90,8 +101,8 @@ def build_svg():
     <polygon points="{pts_str(body)}" fill="#0E121B" stroke="#1E293B" stroke-width="14" stroke-linejoin="round"/>
 {chr(10).join(tiles)}
   </g>
-  <path d="M 164 538 A 356 356 0 0 1 564 118" fill="none" stroke="#A5B4FC" stroke-width="20" stroke-linecap="round" opacity="0.92"/>
-  <polygon points="596,120 532,84 544,158" fill="#A5B4FC"/>
+  <path d="M {sx:.1f} {sy:.1f} A {arc_r:.1f} {arc_r:.1f} 0 0 1 {ex:.1f} {ey:.1f}" fill="none" stroke="#A5B4FC" stroke-width="20" stroke-linecap="round" opacity="0.92"/>
+  <polygon points="{arrow_pts}" fill="#A5B4FC"/>
 </svg>
 """
 

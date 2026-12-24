@@ -202,5 +202,12 @@ func offlineSpeechFallback() {
   coordinator.play(PhraseCatalog.all[0], enabled: true) { finishedCount += 1 }
   #expect(finishedCount == 2)
   #expect(coordinator.lastSpokenCaption == PhraseCatalog.all[0].caption)
+
+  let sequence = PhraseCatalog.pose(front: .green, top: .white, right: .red) + [PhraseCatalog.all[0]]
+  coordinator.playSequence(sequence, enabled: true, shouldContinue: { true }) {
+    finishedCount += 1
+  }
+  #expect(finishedCount == 3)
+  #expect(coordinator.lastSpokenCaption == sequence.map(\.caption).joined(separator: " "))
 }
 

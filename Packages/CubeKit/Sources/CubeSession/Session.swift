@@ -436,12 +436,14 @@ public enum SessionReducer {
     case .setGuideStyle(let style):
       next.guideStyle = style
     case .stepBack:
-      guard [.guide, .expectedSolved].contains(session.phase), session.pendingSave == nil,
+      guard [.guide, .expectedSolved, .storageError].contains(session.phase),
+        session.pendingSave == nil,
+        session.phase != .guide || session.aligned,
         let previous = try? session.guideProgress?.steppingBack()
       else { return rejected() }
       next.preview = .idle
       next.playbackID = nil
-      next.aligned = true
+      next.aligned = session.phase == .guide ? true : session.aligned
       commands = [.stopPreview]
       _ = beginSave(.preparation, progress: previous)
     case .acknowledge(let id):
@@ -459,6 +461,8 @@ public enum SessionReducer {
       next.pendingSave = nil
       next.failedSaveKind = request.kind
       next.interruptedSave = false
+      // If stepping back from a completed guide failed to persist, keep .storageError retryable
+      // (or let the user return to .expectedSolved via .compare(.before) / .stepBack).
       next.phase = request.kind.failurePhase
       next.exitAfterCompletionSave = false
       next.exitAfterRecoverySave = false
@@ -468,8 +472,23 @@ public enum SessionReducer {
       commands = [.stopPreview]
     case .compare(let choice):
       guard [.resumeCheck, .storageError].contains(session.phase), session.pendingSave == nil,
-        let progress = session.guideProgress, let action = progress.pending
+        let progress = session.guideProgress
       else { return rejected() }
+      if progress.isComplete {
+        // Recovering from a failed stepBack out of .expectedSolved.
+        switch choice {
+        case .before:
+          next.failedSaveKind = nil
+          next.phase = .expectedSolved
+          return accepted()
+        case .uncertain:
+          beginRecovery()
+          return accepted()
+        case .after:
+          return rejected()
+        }
+      }
+      guard let action = progress.pending else { return rejected() }
       next.preview = .idle
       next.playbackID = nil
       commands = [.stopPreview]

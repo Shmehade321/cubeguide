@@ -23,8 +23,10 @@ struct ContentView: View {
   @State private var discardingScan = false
   @State private var thermalNotice = false
   @State private var scanStartErrorMessage: String?
+  @State private var choosingFallbackManualCenters = false
   @State private var awaitingCompletionFeedback = false
   @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
+  @Environment(\.dynamicTypeSize) private var textSize
   @Environment(\.scenePhase) private var scenePhase
 
   init() {
@@ -160,6 +162,7 @@ struct ContentView: View {
   }
 
   private func beginScan(purpose: ScanPurpose, replacing: Bool) async {
+    guard !controller.isStartingScan else { return }
     let result = await controller.startScan(purpose: purpose, replacing: replacing)
     if case .rejected(let reason) = result, reason != .replacementRequired {
       controller.recordDiagnostic(
@@ -179,21 +182,40 @@ struct ContentView: View {
       ScanFlowView(controller: controller, camera: camera)
     } else if controller.scanWorkflow != nil, camera != nil {
       parkedScan
-    } else if controller.pendingScan != nil {
+    } else if let savedScan = controller.pendingScan {
       ScreenScaffold {
         VStack(alignment: .leading, spacing: 12) {
           Text("Camera unavailable for saved scan").font(.title3.bold())
-          Text("You can discard the incomplete scan or start fresh with manual color entry.")
-            .foregroundStyle(.secondary)
+          Text(
+            "You can continue with manual color entry using your saved colors, or discard this scan."
+          )
+          .foregroundStyle(.secondary)
           CTAButton("Enter colors manually", symbol: "square.grid.3x3", kind: .primary) {
-            reviewingInput = false
-            controller.send(.startManual(replacing: true))
+            if let centers = savedScan.draft.confirmedCenters {
+              controller.switchScanToManual(confirmedCenters: centers, confirmed: true)
+            } else {
+              choosingFallbackManualCenters = true
+            }
           }
           CTAButton("Discard scan", kind: .secondary, role: .destructive) {
             controller.discardDraft(confirmed: true)
           }
         }
         .card()
+      }
+      .sheet(isPresented: $choosingFallbackManualCenters) {
+        NavigationStack {
+          CenterAssignmentView(initial: savedScan.draft.confirmedCenters) { palette in
+            choosingFallbackManualCenters = false
+            controller.switchScanToManual(confirmedCenters: palette, confirmed: true)
+          }
+          .navigationTitle("Manual entry")
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+              Button("Cancel") { choosingFallbackManualCenters = false }
+            }
+          }
+        }
       }
     } else {
       sessionContent
@@ -453,29 +475,35 @@ struct ContentView: View {
 
   private var homeHeroDraft: (draft: ManualDraft, pose: CubeOrientation) {
     if let progress = controller.session.guideProgress, let palette = controller.palette {
-      let draft = ManualDraft(palette: palette)
-      var populated = draft
-      let faces = progress.state.faces
-      for face in Face.allCases {
-        let base = Int(face.rawValue) * 9
-        for row in 0..<3 {
-          for col in 0..<3 where !(row == 1 && col == 1) {
-            let color = palette.colors[Int(faces[base + row * 3 + col].rawValue)]
-            if let next = try? populated.setting(face: face, row: row, column: col, color: color) {
-              populated = next
-            }
-          }
-        }
-      }
-      return (populated, progress.pose)
+      return (Self.previewDraft(from: progress.state, palette: palette), progress.pose)
     }
     if let draft = controller.session.draft {
       return (draft, .identity)
+    }
+    if let cube = controller.session.confirmedCube, let palette = controller.palette {
+      return (Self.previewDraft(from: cube.facelets, palette: palette), .identity)
     }
     if let example = try? PracticeExample.draft() {
       return (example, .identity)
     }
     return (ManualDraft(palette: CenterPalette.standardWestern), .identity)
+  }
+
+  private static func previewDraft(from state: Facelets, palette: CenterPalette) -> ManualDraft {
+    var populated = ManualDraft(palette: palette)
+    let faces = state.faces
+    for face in Face.allCases {
+      let base = Int(face.rawValue) * 9
+      for row in 0..<3 {
+        for col in 0..<3 where !(row == 1 && col == 1) {
+          let color = palette.colors[Int(faces[base + row * 3 + col].rawValue)]
+          if let next = try? populated.setting(face: face, row: row, column: col, color: color) {
+            populated = next
+          }
+        }
+      }
+    }
+    return populated
   }
 
   private var homeHeroCard: some View {
@@ -542,7 +570,11 @@ struct ContentView: View {
         ) {
           controller.send(.resume)
         }
-        HStack(spacing: 10) {
+        let secondaryLayout =
+          textSize.isAccessibilitySize
+          ? AnyLayout(VStackLayout(spacing: 10))
+          : AnyLayout(HStackLayout(spacing: 10))
+        secondaryLayout {
           CTAButton(
             "Scan cube", symbol: "camera.viewfinder", identifier: "home.scan", kind: .secondary
           ) {

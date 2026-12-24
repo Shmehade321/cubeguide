@@ -15,6 +15,8 @@ final class CubeSceneModel {
   private var highlights: [CubePosition: SCNNode] = [:]
   private var previewFinished = false
   private var displayedColors: [CubeColor?] = []
+  private var displayedPose: CubeOrientation?
+  private var displayedLabels: Bool?
   private var preview: (action: GuideAction, palette: CenterPalette, labels: Bool, rotation: CubeRotation)?
 
   /// Optional callback invoked when a new preview starts so interactive orbit views can snap back.
@@ -31,10 +33,8 @@ final class CubeSceneModel {
     return box
   }()
 
-  private static let labelPlane: SCNPlane = {
-    SCNPlane(width: 0.56, height: 0.56)
-  }()
-
+  private static var stickerMaterials: [String: SCNMaterial] = [:]
+  private static var labelMaterials: [String: SCNMaterial] = [:]
   private static var labelTextures: [String: UIImage] = [:]
 
   init(draft: ManualDraft, pose: CubeOrientation = .identity, showColorLabels: Bool = true) {
@@ -47,7 +47,7 @@ final class CubeSceneModel {
       root.addChildNode(body)
     }
     for placement in CubeGeometry.stickers {
-      let geometry = SCNBox(width: 0.80, height: 0.80, length: 0.025, chamferRadius: 0.04)
+      let geometry = SCNBox(width: 0.80, height: 0.80, length: 0.025, chamferRadius: 0.012)
       let sticker = SCNNode(geometry: geometry)
       sticker.name = "sticker.\(placement.index)"
       stickers[placement.index] = sticker
@@ -67,8 +67,14 @@ final class CubeSceneModel {
   }
 
   private func display(colors: [CubeColor?], pose: CubeOrientation, showColorLabels: Bool) {
+    if preview == nil && displayedColors == colors && displayedPose == pose {
+      setColorLabels(showColorLabels)
+      return
+    }
     for highlight in highlights.values { highlight.removeFromParentNode() }
     displayedColors = colors
+    displayedPose = pose
+    displayedLabels = nil
     preview = nil
     previewFinished = false
     for (point, body) in bodies {
@@ -87,14 +93,7 @@ final class CubeSceneModel {
       let right = simd_cross(top, normal)
       sticker.simdOrientation = simd_quatf(simd_float3x3(columns: (right, top, normal)))
       sticker.simdPosition = normal * 0.48
-      let color = colors[source.index]
-      let tint = color.map { UIColor($0.swatch) } ?? UIColor(white: 0.30, alpha: 1)
-      let material = SCNMaterial()
-      material.lightingModel = .physicallyBased
-      material.diffuse.contents = tint
-      material.roughness.contents = 0.38
-      material.metalness.contents = 0.02
-      sticker.geometry?.materials = [material]
+      sticker.geometry?.materials = [Self.stickerMaterial(for: colors[source.index])]
     }
     setColorLabels(showColorLabels)
   }
@@ -105,6 +104,8 @@ final class CubeSceneModel {
       current.labels = enabled
       preview = current
     }
+    guard displayedLabels != enabled else { return }
+    displayedLabels = enabled
     for (index, sticker) in stickers {
       let color = displayedColors[index]
       let label: String?
@@ -185,16 +186,36 @@ final class CubeSceneModel {
     for child in sticker.childNodes { child.removeFromParentNode() }
     guard let text else { return }
     let plane = SCNPlane(width: 0.54, height: 0.54)
+    plane.materials = [Self.labelMaterial(for: text, light: light)]
+    let label = SCNNode(geometry: plane)
+    label.name = "label.\(text)"
+    label.simdPosition = SIMD3(0, 0, 0.016)
+    sticker.addChildNode(label)
+  }
+
+  private static func stickerMaterial(for color: CubeColor?) -> SCNMaterial {
+    let key = color?.rawValue ?? "unknown"
+    if let cached = stickerMaterials[key] { return cached }
+    let tint = color.map { UIColor($0.swatch) } ?? UIColor(white: 0.30, alpha: 1)
+    let material = SCNMaterial()
+    material.lightingModel = .physicallyBased
+    material.diffuse.contents = tint
+    material.roughness.contents = 0.38
+    material.metalness.contents = 0.02
+    stickerMaterials[key] = material
+    return material
+  }
+
+  private static func labelMaterial(for text: String, light: Bool) -> SCNMaterial {
+    let key = "\(text)-\(light ? "L" : "D")"
+    if let cached = labelMaterials[key] { return cached }
     let material = SCNMaterial()
     material.lightingModel = .constant
     material.diffuse.contents = Self.texture(for: text, light: light)
     material.isDoubleSided = false
     material.writesToDepthBuffer = false
-    plane.materials = [material]
-    let label = SCNNode(geometry: plane)
-    label.name = "label.\(text)"
-    label.simdPosition = SIMD3(0, 0, 0.016)
-    sticker.addChildNode(label)
+    labelMaterials[key] = material
+    return material
   }
 
   private static func texture(for text: String, light: Bool) -> UIImage {

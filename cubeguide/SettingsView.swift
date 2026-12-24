@@ -63,7 +63,7 @@ struct SettingsView: View {
         } header: {
           Text("Guidance")
         } footer: {
-          Text("Direct 3D moves are shorter (~20 steps). Turn on Beginner front-only regrips to rotate every move to the front face before turning.")
+          Text("Direct 3D moves are shorter (~20 steps). Turn on Beginner front-only regrips to rotate every move to the front face before turning. Applies to newly generated solutions.")
         }
         .disabled(!controller.canSavePreferences)
 

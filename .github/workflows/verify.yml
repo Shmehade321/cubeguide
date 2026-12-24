@@ -102,12 +102,14 @@ jobs:
       - name: Capture Light and Dark review screenshots
         run: |
           set -euo pipefail
+          trap 'xcrun simctl ui "$SIMULATOR_UDID" appearance light || true' EXIT
           mkdir -p Artifacts/ui-screenshots/light Artifacts/ui-screenshots/dark
           export_shots() {
             local bundle=$1 out=$2
             local raw="$out/_raw"
+            rm -rf "$raw"
             mkdir -p "$raw"
-            xcrun xcresulttool export attachments --path "$bundle" --output-path "$raw" --filter "*.png"
+            xcrun xcresulttool export attachments --path "$bundle" --output-path "$raw"
             python3 - "$raw/manifest.json" "$raw" "$out" <<'PY'
           import json, pathlib, re, shutil, sys
           manifest, raw, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
@@ -117,10 +119,10 @@ jobs:
           for test in json.loads(manifest.read_text()):
               for att in test.get('attachments', []):
                   src = raw / att['exportedFileName']
-                  if not src.is_file():
+                  if not src.is_file() or src.suffix.lower() != '.png':
                       continue
                   name = att.get('suggestedHumanReadableName') or att['exportedFileName']
-                  base = re.sub(r'_[0-9A-Fa-f-]{36}\.png$', '.png', name)
+                  base = re.sub(r'(?:_\d+)?_[0-9A-Fa-f-]{36}\.png$', '.png', name)
                   base = re.sub(r'[^A-Za-z0-9._-]+', '-', base)
                   if not base.endswith('.png'):
                       base += '.png'
@@ -135,6 +137,7 @@ jobs:
           xcrun simctl boot "$SIMULATOR_UDID" 2>/dev/null || true
           xcrun simctl bootstatus "$SIMULATOR_UDID" -b
           for mode in light dark; do
+            rm -rf "Artifacts/screenshots-$mode.xcresult"
             xcrun simctl ui "$SIMULATOR_UDID" appearance "$mode"
             xcodebuild test-without-building \
               -project cubeguide.xcodeproj \
@@ -146,7 +149,6 @@ jobs:
               CODE_SIGNING_ALLOWED=NO
             export_shots "Artifacts/screenshots-$mode.xcresult" "Artifacts/ui-screenshots/$mode"
           done
-          xcrun simctl ui "$SIMULATOR_UDID" appearance light
       - name: Upload Light and Dark UI screenshots
         if: always()
         uses: actions/upload-artifact@v4

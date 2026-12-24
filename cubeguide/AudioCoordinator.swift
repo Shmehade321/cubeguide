@@ -154,6 +154,10 @@ enum PhraseCatalog {
 @MainActor
 protocol InstructionAudio: AnyObject {
   func play(_ phrase: Phrase, enabled: Bool, finished: @escaping @MainActor @Sendable () -> Void)
+  func playSequence(
+    _ phrases: [Phrase], enabled: Bool,
+    shouldContinue: @escaping @MainActor @Sendable () -> Bool,
+    finished: @escaping @MainActor @Sendable () -> Void)
   func pause()
   func stop()
   func setInterruptionHandler(_ handler: @escaping @MainActor @Sendable () -> Void)
@@ -161,12 +165,37 @@ protocol InstructionAudio: AnyObject {
 
 extension InstructionAudio {
   func setInterruptionHandler(_ handler: @escaping @MainActor @Sendable () -> Void) {}
+
+  func playSequence(
+    _ phrases: [Phrase], enabled: Bool,
+    shouldContinue: @escaping @MainActor @Sendable () -> Bool,
+    finished: @escaping @MainActor @Sendable () -> Void
+  ) {
+    playSequential(phrases[...], enabled: enabled, shouldContinue: shouldContinue, finished: finished)
+  }
+
+  fileprivate func playSequential(
+    _ remaining: ArraySlice<Phrase>, enabled: Bool,
+    shouldContinue: @escaping @MainActor @Sendable () -> Bool,
+    finished: @escaping @MainActor @Sendable () -> Void
+  ) {
+    guard shouldContinue() else { return }
+    guard let next = remaining.first else {
+      finished()
+      return
+    }
+    let tail = remaining.dropFirst()
+    play(next, enabled: enabled) { [weak self] in
+      guard let self, shouldContinue() else { return }
+      self.playSequential(tail, enabled: enabled, shouldContinue: shouldContinue, finished: finished)
+    }
+  }
 }
 
 @MainActor
 final class AudioCoordinator: NSObject, InstructionAudio, AVAudioPlayerDelegate {
   private var player: AVAudioPlayer?
-  private lazy var synthesizer = AVSpeechSynthesizer()
+  private var synthesizer: AVSpeechSynthesizer?
   private var completion: (@MainActor @Sendable () -> Void)?
   private var interruptionHandler: (@MainActor @Sendable () -> Void)?
   private var observers: [NSObjectProtocol] = []
@@ -203,8 +232,37 @@ final class AudioCoordinator: NSObject, InstructionAudio, AVAudioPlayerDelegate 
       })
   }
 
-  deinit {
+  isolated deinit {
+    player?.stop()
+    player = nil
+    if synthesizer?.isSpeaking == true {
+      synthesizer?.stopSpeaking(at: .immediate)
+    }
+    synthesizer = nil
     for observer in observers { NotificationCenter.default.removeObserver(observer) }
+  }
+
+  func playSequence(
+    _ phrases: [Phrase], enabled: Bool,
+    shouldContinue: @escaping @MainActor @Sendable () -> Bool,
+    finished: @escaping @MainActor @Sendable () -> Void
+  ) {
+    guard shouldContinue() else { return }
+    guard enabled, !UIAccessibility.isVoiceOverRunning, !phrases.isEmpty else {
+      stop()
+      finished()
+      return
+    }
+    // If every phrase in the sequence has a bundled studio .m4a recording, play them sequentially.
+    if phrases.allSatisfy({ resourceLookup($0.id) != nil }) {
+      playSequential(phrases[...], enabled: enabled, shouldContinue: shouldContinue, finished: finished)
+      return
+    }
+    // Otherwise coalesce pose + instruction into one cohesive offline speech utterance so
+    // sequential phrases never interrupt each other or churn AVAudioSession.
+    let combined = phrases.map(\.caption).joined(separator: " ")
+    speakFallback(combined)
+    finished()
   }
 
   func play(_ phrase: Phrase, enabled: Bool, finished: @escaping @MainActor @Sendable () -> Void) {
@@ -229,28 +287,35 @@ final class AudioCoordinator: NSObject, InstructionAudio, AVAudioPlayerDelegate 
       }
       return
     }
-    // Offline on-device speech fallback when studio .m4a recordings are not bundled.
-    // Spoken concurrently with the animation so playback begins immediately without stalling.
-    lastSpokenCaption = phrase.caption
-    if speechEnabled {
-      do {
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.ambient, mode: .spokenAudio, options: [.mixWithOthers])
-        try session.setActive(true)
-      } catch {}
-      let utterance = AVSpeechUtterance(string: phrase.caption)
-      utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
-      utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.98
-      synthesizer.speak(utterance)
-    }
+    speakFallback(phrase.caption)
     finished()
+  }
+
+  private func speakFallback(_ text: String) {
+    stop()
+    lastSpokenCaption = text
+    guard speechEnabled else { return }
+    do {
+      let session = AVAudioSession.sharedInstance()
+      try session.setCategory(.ambient, mode: .spokenAudio, options: [.mixWithOthers])
+      try session.setActive(true)
+    } catch {}
+    let synth = synthesizer ?? {
+      let created = AVSpeechSynthesizer()
+      synthesizer = created
+      return created
+    }()
+    let utterance = AVSpeechUtterance(string: text)
+    utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
+    utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.98
+    synth.speak(utterance)
   }
 
   func pause() {
     player?.stop()
     player = nil
-    if speechEnabled && synthesizer.isSpeaking {
-      synthesizer.stopSpeaking(at: .immediate)
+    if synthesizer?.isSpeaking == true {
+      synthesizer?.stopSpeaking(at: .immediate)
     }
     completion = nil
   }

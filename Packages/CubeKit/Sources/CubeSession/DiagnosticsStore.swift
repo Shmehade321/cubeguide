@@ -22,8 +22,21 @@ public struct DiagnosticRecord: Codable, Equatable, Sendable, Identifiable {
     self.id = id
     self.timestamp = timestamp
     self.category = category
-    self.code = String(code.prefix(64))
-    self.summary = String(summary.prefix(240))
+    self.code = Self.utf8Prefix(code, maxBytes: 64)
+    self.summary = Self.utf8Prefix(summary, maxBytes: 240)
+  }
+
+  private static func utf8Prefix(_ value: String, maxBytes: Int) -> String {
+    guard value.utf8.count > maxBytes else { return value }
+    var result = ""
+    var bytes = 0
+    for scalar in value.unicodeScalars {
+      let len = scalar.utf8.count
+      if bytes + len > maxBytes { break }
+      result.unicodeScalars.append(scalar)
+      bytes += len
+    }
+    return result
   }
 }
 
@@ -41,13 +54,17 @@ public enum DiagnosticsArchive {
     return Array(records.suffix(maximumRecords))
   }
 
-  public static func encode(_ records: [DiagnosticRecord]) throws -> Data {
+  public static func encode(_ records: [DiagnosticRecord], maximumBytes limit: Int = maximumBytes)
+    throws -> Data
+  {
     var trimmed = bounded(records)
     while true {
-      let data = try CheckedArchive.encode(Payload(records: trimmed), maximumBytes: maximumBytes)
-      if data.count <= maximumBytes { return data }
-      guard !trimmed.isEmpty else { throw ArchiveError.sizeLimit }
-      trimmed.removeFirst()
+      do {
+        return try CheckedArchive.encode(Payload(records: trimmed), maximumBytes: limit)
+      } catch ArchiveError.sizeLimit {
+        guard !trimmed.isEmpty else { throw ArchiveError.sizeLimit }
+        trimmed.removeFirst()
+      }
     }
   }
 

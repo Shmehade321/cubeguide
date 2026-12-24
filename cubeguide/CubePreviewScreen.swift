@@ -10,7 +10,10 @@ struct CubePreviewScreen: View {
   let showColorLabels: Bool
   @State private var pose = CubeOrientation.identity
   @State private var orbitResetToken = 0
+  @State private var isOrbited = false
   @Environment(\.dismiss) private var dismiss
+
+  private var canReset: Bool { pose != .identity || isOrbited }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -23,10 +26,12 @@ struct CubePreviewScreen: View {
         Spacer()
         Button("Reset") {
           pose = .identity
+          isOrbited = false
           orbitResetToken &+= 1
         }
         .font(.subheadline.weight(.medium))
-        .opacity(pose == .identity && orbitResetToken == 0 ? 0.5 : 1)
+        .disabled(!canReset)
+        .accessibilityIdentifier("preview.topReset")
       }
       .padding(.horizontal, 16)
       .padding(.vertical, 12)
@@ -40,7 +45,8 @@ struct CubePreviewScreen: View {
             .foregroundStyle(.secondary)
           CubeSceneView(
             draft: draft, pose: pose, showColorLabels: showColorLabels,
-            interactive: true, orbitResetToken: orbitResetToken
+            interactive: true, orbitResetToken: orbitResetToken,
+            onOrbitChanged: { isOrbited = $0 }
           )
           .frame(height: 290)
           .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -73,11 +79,12 @@ struct CubePreviewScreen: View {
           }
           Button("Reset view") {
             pose = .identity
+            isOrbited = false
             orbitResetToken &+= 1
           }
           .frame(maxWidth: .infinity, minHeight: 44)
           .buttonStyle(.bordered)
-          .disabled(pose == .identity)
+          .disabled(!canReset)
           .accessibilityIdentifier("preview.reset")
           Text("Rotate the preview to inspect other faces. Your entries stay the same. Question marks show stickers you haven't entered.")
             .font(.footnote)
@@ -96,6 +103,7 @@ struct CubePreviewScreen: View {
   private func turn(_ title: String, symbol: String, operation: Regrip, id: String) -> some View {
     Button {
       pose = pose.regripped(operation)
+      isOrbited = false
       orbitResetToken &+= 1
     } label: {
       Label(title, systemImage: symbol)
@@ -116,6 +124,7 @@ final class CubeOrbitController: NSObject {
   private var pitch: Float = 0
   private var startYaw: Float = 0
   private var startPitch: Float = 0
+  weak var panGesture: UIPanGestureRecognizer?
   var onOrbitChanged: ((Bool) -> Void)?
 
   init(orbitNode: SCNNode) {
@@ -140,7 +149,13 @@ final class CubeOrbitController: NSObject {
   }
 
   func reset(animated: Bool) {
-    guard abs(yaw) > 0.001 || abs(pitch) > 0.001 else { return }
+    startYaw = 0
+    startPitch = 0
+    panGesture?.setTranslation(.zero, in: panGesture?.view)
+    guard abs(yaw) > 0.001 || abs(pitch) > 0.001 else {
+      onOrbitChanged?(false)
+      return
+    }
     yaw = 0
     pitch = 0
     applyOrientation(animated: animated)
@@ -148,7 +163,9 @@ final class CubeOrbitController: NSObject {
   }
 
   private func applyOrientation(animated: Bool) {
-    let orientation = simd_quatf(angle: pitch, axis: SIMD3(1, 0, 0))
+    // Pitch around the camera-right axis so vertical drags tilt naturally toward/away from viewer.
+    let cameraRight = simd_normalize(SIMD3<Float>(6.20, 0, -4.55))
+    let orientation = simd_quatf(angle: pitch, axis: cameraRight)
       * simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0))
     if animated {
       SCNTransaction.begin()
@@ -169,6 +186,7 @@ struct CubeSceneView: UIViewRepresentable {
   let showColorLabels: Bool
   var interactive: Bool = true
   var orbitResetToken: Int = 0
+  var onOrbitChanged: ((Bool) -> Void)? = nil
   @Environment(\.colorScheme) private var colorScheme
 
   @MainActor
@@ -185,7 +203,8 @@ struct CubeSceneView: UIViewRepresentable {
 
   func makeUIView(context: Context) -> SCNView {
     let (view, orbit) = Self.makeInteractiveView(
-      model: context.coordinator.model, interactive: interactive)
+      model: context.coordinator.model, interactive: interactive,
+      colorScheme: colorScheme, onOrbitChanged: onOrbitChanged)
     context.coordinator.orbitController = orbit
     context.coordinator.lastResetToken = orbitResetToken
     return view
@@ -196,7 +215,8 @@ struct CubeSceneView: UIViewRepresentable {
   }
 
   static func makeInteractiveView(
-    model: CubeSceneModel, interactive: Bool, onOrbitChanged: ((Bool) -> Void)? = nil
+    model: CubeSceneModel, interactive: Bool, colorScheme: ColorScheme = .light,
+    onOrbitChanged: ((Bool) -> Void)? = nil
   ) -> (SCNView, CubeOrbitController) {
     let view = SCNView(frame: .zero)
     view.antialiasingMode = .multisampling4X
@@ -205,6 +225,10 @@ struct CubeSceneView: UIViewRepresentable {
     view.isUserInteractionEnabled = interactive
 
     let scene = SCNScene()
+    let background = UIColor.sceneCanvas(for: colorScheme)
+    view.backgroundColor = background
+    scene.background.contents = background
+
     let orbitNode = SCNNode()
     orbitNode.name = "orbit"
     model.root.removeFromParentNode()
@@ -214,11 +238,11 @@ struct CubeSceneView: UIViewRepresentable {
     let cameraNode = SCNNode()
     cameraNode.name = "camera"
     let camera = SCNCamera()
-    camera.fieldOfView = 34
+    camera.fieldOfView = 38
     camera.zNear = 0.1
     camera.zFar = 100
     cameraNode.camera = camera
-    cameraNode.simdPosition = SIMD3(3.65, 2.85, 4.95)
+    cameraNode.simdPosition = SIMD3(4.55, 3.55, 6.20)
     cameraNode.look(at: SCNVector3Zero)
     scene.rootNode.addChildNode(cameraNode)
     view.pointOfView = cameraNode
@@ -272,6 +296,7 @@ struct CubeSceneView: UIViewRepresentable {
     if interactive {
       let pan = UIPanGestureRecognizer(target: orbit, action: #selector(CubeOrbitController.handlePan(_:)))
       pan.maximumNumberOfTouches = 1
+      orbit.panGesture = pan
       view.addGestureRecognizer(pan)
     }
     return (view, orbit)
@@ -279,6 +304,7 @@ struct CubeSceneView: UIViewRepresentable {
 
   func updateUIView(_ view: SCNView, context: Context) {
     context.coordinator.model.display(draft: draft, pose: pose, showColorLabels: showColorLabels)
+    context.coordinator.orbitController?.onOrbitChanged = onOrbitChanged
     if context.coordinator.lastResetToken != orbitResetToken {
       context.coordinator.lastResetToken = orbitResetToken
       context.coordinator.orbitController?.reset(animated: true)
@@ -289,7 +315,12 @@ struct CubeSceneView: UIViewRepresentable {
   }
 
   static func dismantleUIView(_ view: SCNView, coordinator: Coordinator) {
+    view.gestureRecognizers?.forEach { view.removeGestureRecognizer($0) }
+    coordinator.orbitController?.onOrbitChanged = nil
+    coordinator.orbitController = nil
+    coordinator.model.onBeginPreview = nil
     coordinator.model.root.removeFromParentNode()
+    view.pointOfView = nil
     view.scene?.rootNode.childNodes.forEach { $0.removeFromParentNode() }
     view.scene = nil
     view.isHidden = true

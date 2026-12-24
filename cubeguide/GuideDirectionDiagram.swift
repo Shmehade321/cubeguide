@@ -26,7 +26,7 @@ struct GuideDirectionDiagram: View {
         if let first = points.first { path.move(to: first) }
         for point in points.dropFirst() { path.addLine(to: point) }
         context.stroke(
-          path, with: .color(Color(uiColor: .systemBackground)),
+          path, with: .color(Color.appSurfaceSubtle),
           style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
         context.stroke(
           path, with: .color(Color.accentColor),
@@ -41,7 +41,7 @@ struct GuideDirectionDiagram: View {
             CGPoint(x: end.x - 8 * x + 4 * y, y: end.y - 8 * y - 4 * x),
             CGPoint(x: end.x - 8 * x - 4 * y, y: end.y - 8 * y + 4 * x),
           ])
-          context.stroke(head, with: .color(Color(uiColor: .systemBackground)), lineWidth: 2)
+          context.stroke(head, with: .color(Color.appSurfaceSubtle), lineWidth: 2)
           context.fill(head, with: .color(Color.accentColor))
         }
       }
@@ -75,7 +75,7 @@ struct GuideDirectionDiagram: View {
 
   private func screen(_ point: SIMD3<Float>, size: CGSize, inset: CGFloat = 0) -> CGPoint {
     let projected = StaticCubeDrawing.project(point)
-    let scale = min((size.width - 2 * inset) / 6.5, (size.height - 2 * inset) / 5.8)
+    let scale = min((size.width - 2 * inset) / 6.6, (size.height - 2 * inset) / 6.2)
     return CGPoint(
       x: size.width / 2 + projected.x * scale,
       y: size.height / 2 + projected.y * scale)

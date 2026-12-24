@@ -45,6 +45,6 @@
     <polygon points="426.70,700.26 503.77,744.75 503.77,833.74 426.70,789.25" fill="#15803D"/>
     <polygon points="707.29,636.75 784.36,592.26 784.36,681.25 707.29,725.74" fill="#1D4ED8"/>
   </g>
-  <path d="M 164 538 A 356 356 0 0 1 564 118" fill="none" stroke="#A5B4FC" stroke-width="20" stroke-linecap="round" opacity="0.92"/>
-  <polygon points="596,120 532,84 544,158" fill="#A5B4FC"/>
+  <path d="M 138.2 525.1 A 374.0 374.0 0 0 1 485.9 138.9" fill="none" stroke="#A5B4FC" stroke-width="20" stroke-linecap="round" opacity="0.92"/>
+  <polygon points="513.84,136.96 462.29,116.50 465.64,164.39" fill="#A5B4FC"/>
 </svg>

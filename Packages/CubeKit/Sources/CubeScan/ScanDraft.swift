@@ -138,6 +138,25 @@ public struct ScanDraft: Equatable, Sendable, Codable {
     let value = try accepted(face)
     return try replacing(value.assigningCenter(color))
   }
+  /// Assigns a center color to `face`, atomically swapping with another face if that face already
+  /// owns `color` (when `face` also has an existing center color).
+  public func swappingOrAssigningCenter(_ color: CubeColor, to face: Face) throws -> ScanDraft {
+    let target = try accepted(face)
+    if target.centerName == color {
+      return try replacing(target)
+    }
+    let (nextRevision, overflow) = revision.addingReportingOverflow(1)
+    guard !overflow else { throw ScanError.revisionExhausted }
+    var updatedFaces = faces
+    if let existingIndex = updatedFaces.firstIndex(where: { $0?.slot != face && $0?.centerName == color }),
+      let other = updatedFaces[existingIndex]
+    {
+      guard let previousColor = target.centerName else { throw ScanError.duplicateCenter }
+      updatedFaces[existingIndex] = try other.assigningCenter(previousColor)
+    }
+    updatedFaces[Int(face.rawValue)] = try target.assigningCenter(color)
+    return try ScanDraft(faces: updatedFaces, revision: nextRevision)
+  }
   public func rotating(_ face: Face, by turns: QuarterTurns) throws -> ScanDraft {
     let value = try accepted(face)
     return try replacing(value.rotating(by: turns))

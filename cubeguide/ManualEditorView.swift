@@ -132,6 +132,7 @@ struct ManualEditorView: View {
 
   @State private var activeFace: Face = .up
   @State private var activeBrush: CubeColor? = .white
+  @State private var brushInitialized = false
   @State private var changingCenters = false
 
   private static let faceOrder: [Face] = [.up, .front, .right, .back, .left, .down]
@@ -195,14 +196,17 @@ struct ManualEditorView: View {
       }
     }
     .onAppear {
-      if let first = draft.palette.colors.first { activeBrush = first }
+      if !brushInitialized, let first = draft.palette.colors.first {
+        activeBrush = first
+        brushInitialized = true
+      }
     }
   }
 
   private var previewSummaryCard: some View {
     HStack(spacing: 14) {
       CubeSceneView(
-        draft: draft, pose: .identity, showColorLabels: showColorLabels, interactive: true
+        draft: draft, pose: .identity, showColorLabels: showColorLabels, interactive: false
       )
       .frame(width: 124, height: 108)
       .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -282,6 +286,7 @@ struct ManualEditorView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(
           "\(face.title) face, \(missing == 0 ? "complete" : "\(missing) empty")")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("editor.face.\(face.code)")
       }
     }
@@ -366,7 +371,7 @@ struct ManualEditorView: View {
         if isReview {
           Image(systemName: "exclamationmark.circle.fill")
             .font(.caption)
-            .foregroundStyle(.white, Color.appWarning)
+            .foregroundStyle(Color.appWarningInk, Color.appWarning)
             .padding(4)
             .accessibilityHidden(true)
         }
@@ -404,7 +409,9 @@ struct ManualEditorView: View {
               Text(String(color.title.prefix(1)))
                 .font(.caption.weight(.bold))
               Text("\(count)/9")
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .font(.caption2.weight(.semibold))
+                .minimumScaleFactor(0.75)
+                .lineLimit(1)
                 .padding(.horizontal, 4)
                 .padding(.vertical, 1)
                 .background(
@@ -428,6 +435,7 @@ struct ManualEditorView: View {
           }
           .buttonStyle(.plain)
           .accessibilityLabel("\(color.title) brush, \(count) of 9 used")
+          .accessibilityAddTraits(selected ? .isSelected : [])
           .accessibilityIdentifier("brush.\(color.rawValue)")
         }
 
@@ -439,7 +447,9 @@ struct ManualEditorView: View {
             Image(systemName: "eraser.fill")
               .font(.caption.weight(.semibold))
             Text("Clear")
-              .font(.system(size: 10, weight: .semibold))
+              .font(.caption2.weight(.semibold))
+              .minimumScaleFactor(0.75)
+              .lineLimit(1)
           }
           .frame(maxWidth: .infinity, minHeight: 50)
           .foregroundStyle(activeBrush == nil ? Color.white : Color.primary)
@@ -454,6 +464,7 @@ struct ManualEditorView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Clear sticker brush")
+        .accessibilityAddTraits(activeBrush == nil ? .isSelected : [])
         .accessibilityIdentifier("brush.clear")
       }
     }

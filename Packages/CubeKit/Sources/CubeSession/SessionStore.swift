@@ -221,14 +221,15 @@ public actor SessionStore {
     try replace(CheckedArchive.encode(preferences), file: preferencesFile,
       temporary: preferencesTemporary)
   }
-  public func loadDiagnostics() throws -> [DiagnosticRecord] {
+  public func loadDiagnostics() async throws -> [DiagnosticRecord] {
     guard let bytes = try read(diagnosticsFile, limit: DiagnosticsArchive.maximumBytes) else {
       return []
     }
     return try DiagnosticsArchive.decode(bytes)
   }
-  public func appendDiagnostic(_ record: DiagnosticRecord) throws {
-    let existing = (try? loadDiagnostics()) ?? []
+  public func appendDiagnostic(_ record: DiagnosticRecord, lease: StorageLease) async throws {
+    guard lease == self.lease else { throw SessionStoreError.staleLease }
+    let existing = (try? await loadDiagnostics()) ?? []
     let updated = DiagnosticsArchive.bounded(existing + [record])
     try replace(
       DiagnosticsArchive.encode(updated), file: diagnosticsFile, temporary: diagnosticsTemporary)
