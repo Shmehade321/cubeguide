@@ -474,7 +474,11 @@ func controllerManualReplacement() async throws {
   #expect(controller.session.phase == .editing && controller.lastError == nil)
   #expect(
     controller.session.plan == nil && controller.palette == nil && controller.session.draft == nil)
-  #expect(controller.session == restored.session)
+  #expect(
+    controller.session
+      == SessionReducer.reduce(
+        restored.session, event: .setGuideStyle(controller.preferences.guideStyle)
+      ).session)
   controller.send(.editDraft(.centers(try archivePalette())))
   await controller.waitForEffects()
   #expect(try await real.restore().session.draft == controller.session.draft)
