@@ -18,32 +18,56 @@ func validationMessage(_ issue: ValidationIssue, palette: CenterPalette?) -> Str
   case .duplicateEdge: return "Two edges describe the same piece. Check the edge colors."
   case .cornerOrientation:
     return
-      "The corner orientations are inconsistent. Check the face orientation and corner entries."
+      "The corner orientations are inconsistent. Check each corner's three stickers and whether any face was entered rotated."
   case .edgeOrientation:
-    return "The edge orientations are inconsistent. Check the face orientation and edge entries."
+    return
+      "The edge orientations are inconsistent. Check each edge's two stickers and whether any face was entered rotated."
   case .permutationParity:
     return
-      "The arrangement of edges and corners is inconsistent. Check the entered colors and face orientations."
+      "The arrangement of edges and corners is inconsistent. Double-check opposite faces and face orientations."
+  }
+}
+
+/// Returns human-readable count mismatches across all six colors when any color count is off.
+func colorCountSummary(for facelets: Facelets, palette: CenterPalette?) -> [String] {
+  CubeValidation.colorCounts(in: facelets).compactMap { entry in
+    guard entry.count != 9 else { return nil }
+    let name = palette?.colors[Int(entry.face.rawValue)].title ?? entry.face.title
+    let delta = entry.count - 9
+    if delta > 0 {
+      return "\(name): \(entry.count)/9 (\(delta) extra)"
+    } else {
+      return "\(name): \(entry.count)/9 (\(-delta) missing)"
+    }
   }
 }
 
 struct CalculationView: View {
   let cancel: () -> Void
   @State private var started = ContinuousClock.now
+
   var body: some View {
     ScreenScaffold {
-      VStack(alignment: .leading, spacing: 12) {
-        ProgressView("Calculating…")
-          .font(.title3.bold())
-          .frame(maxWidth: .infinity, alignment: .leading)
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
-          Text("\(max(0, started.duration(to: .now).components.seconds)) seconds elapsed")
-            .foregroundStyle(.secondary)
+      VStack(alignment: .leading, spacing: 14) {
+        HStack(spacing: 12) {
+          ProgressView()
+            .controlSize(.regular)
+            .tint(Color.accentColor)
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Calculating…").font(.title3.bold())
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+              Text("\(max(0, started.duration(to: .now).components.seconds)) seconds elapsed")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+          }
         }
-        Text("The verified solver is searching. Your entered colors stay saved.")
+        Text("The verified offline solver is searching. Your entered colors stay safely saved on this iPhone.")
+          .font(.subheadline)
           .foregroundStyle(.secondary)
         CTAButton("Cancel", identifier: "solve.cancel", kind: .secondary, action: cancel)
-      }.card()
+      }
+      .card()
     }
   }
 }

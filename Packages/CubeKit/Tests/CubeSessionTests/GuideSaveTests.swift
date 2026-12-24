@@ -91,13 +91,17 @@ func acknowledgedSaveBarrier() throws {
 }
 
 @Test(
-  "V09: animation, pause and replay cannot acknowledge a move or accept stale playback completion")
+  "V09: animation, pause and replay cannot auto-acknowledge a move or accept stale playback completion; explicit acknowledgement stops playback cleanly")
 func playbackCannotAdvance() throws {
   let guide = try durableGuide()
   let action = try #require(guide.pendingAction)
   let playing = apply(guide, .play).session
   let oldID = try #require(playing.playbackID)
-  #expect(apply(playing, .acknowledge(action.id)).disposition == .rejected(.unavailableEvent))
+  let immediateAck = apply(playing, .acknowledge(action.id))
+  #expect(immediateAck.disposition == .accepted)
+  #expect(immediateAck.session.phase == .savingAcknowledgement)
+  #expect(immediateAck.session.preview == .idle)
+  #expect(immediateAck.session.guideProgress?.acknowledgedActions == 0)
   let paused = apply(playing, .pause).session
   #expect(paused.preview == .paused)
   #expect(apply(paused, .previewFinished(oldID)).disposition == .ignored)
@@ -270,7 +274,7 @@ func persistenceEventMatrix() throws {
     (preparing, "AARRRRIIRRR"),
     (apply(preparing, .background).session, "AARRRRIIRRR"),
     (ready, "IIARRRIRRRR"), (guide, "IIIARAIARRR"),
-    (playing, "IIRIAAARRRR"), (paused, "IIRARAIRRRR"), (finished, "IIRARAIARRR"),
+    (playing, "IIRIAAAARRR"), (paused, "IIRARAIARRR"), (finished, "IIRARAIARRR"),
     (saving, "AARRRRIIRRR"), (failed, "IIRRRRIRAAA"), (prepFailed, "IIRRRRIRARA"),
     (try recoverySession(from: failed), "IIRRRRIRRRR"),
     (try finishedGuide(), "IIRRRRIIRRR"),

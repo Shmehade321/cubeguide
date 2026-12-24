@@ -32,3 +32,24 @@ class AssetTests(unittest.TestCase):
     def test_duplicate_id_rejected(self):
         with tempfile.TemporaryDirectory() as root:
             self.assertTrue(assets.validate({'assets':[{'id':'N01'},{'id':'N01'}]}, pathlib.Path(root), {'N01'}))
+
+    def test_optional_narration_override_is_allowed_and_validated(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = pathlib.Path(root)
+            (root / 'phrases.json').write_text('{"N01":"Turn front"}')
+            (root / 'N01.m4a').write_bytes(b'audio')
+            (root / 'rights.md').write_text('Rights')
+            manifest = {'assets': [
+                {'id': 'N00', 'path': 'phrases.json', 'source': 'rights.md'},
+                {'id': 'N01', 'path': 'N01.m4a', 'source': 'rights.md'},
+            ]}
+            self.assertEqual(assets.validate(manifest, root, {'N00'}, {'N01'}), [])
+            self.assertTrue(assets.validate(
+                {'assets': [{'id': 'N00', 'path': 'phrases.json', 'source': 'rights.md'},
+                            {'id': 'N01', 'path': 'missing.m4a', 'source': 'rights.md'}]},
+                root, {'N00'}, {'N01'}))
+
+    def test_repository_asset_manifest_passes(self):
+        import json
+        manifest = json.loads((ROOT / 'TestPlans/assets.json').read_text())
+        self.assertEqual(assets.validate(manifest, ROOT), [])

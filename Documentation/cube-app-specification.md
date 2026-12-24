@@ -27,6 +27,14 @@ Engineering decisions for this revision (explicit choices made to close the draf
 - Manual move confirmation and full rescanning for recovery. Continuous physical move tracking and AR are later research work.
 - Physical qualification covers iPhone 12 and iPhone SE (3rd generation), each on iOS 18.x, plus an iPhone on the current stable iOS at execution. Record exact models/builds before tests. If those OS/device combinations cannot be obtained, mark the gate blocked; do not silently replace the minimum-OS check with a simulator. Add minimum and current OS simulator coverage at 375-point and 430-point widths. These are required test targets, not tested-device claims.
 
+Engineering refinements (Revision 3 · Product polish & iOS 18.0+ runtime unification):
+
+- **3D Engine**: Uses unified SceneKit (`SCNView`/`SCNScene`) across all iOS 18.0+ devices and simulators with beveled cubies, neutral studio lighting, drag-to-orbit inspection, and exact zero-drift endpoint snapping—avoiding RealityKit `ARView` iOS 18.5 teardown crashes while preserving the static 2D Reduce Motion alternative.
+- **Narration**: Plays bundled `.m4a` clips when present and seamlessly falls back to on-device, offline `AVSpeechSynthesizer` driven by `cubeguide/phrases.json` so spoken instructions work out of the box without network access, while respecting the Narration setting, ambient audio, and VoiceOver coexistence.
+- **Guidance Flow**: Direct 3D multi-face moves (~20 steps) are the default; an optional `"Beginner front-only regrips"` preference in Settings restores front-face-only regrip steps. Steps auto-play on entry when enabled (and Reduce Motion is off), allow immediate acknowledgement without waiting for playback to finish, and support stepping back to review or undo the previous acknowledged step.
+- **Camera Classification**: Ships calibrated CIE Lab defaults (`calibrated-cielab-v1`) in `cubeguide/scan-policy.json` so clearly lit faces classify automatically while low-confidence tiles display amber review badges and can be confirmed individually or via `"Confirm All"`.
+- **Diagnostics**: Stores up to 20 bounded local diagnostic records (≤ 1 MiB) in `Application Support/CubeGuide/Guide/diagnostics.json`, erased completely by `"Delete local data"`.
+
 Excluded from release one: other cube sizes, picture/oriented-center cubes, unusual shapes, damaged or reassembled puzzles requiring physical repair, accounts, cloud sync, analytics services, ads, and lessons that explain a human solving method. A solution guide is distinct from teaching cubing techniques.
 
 ## 2. Product requirements and acceptance criteria

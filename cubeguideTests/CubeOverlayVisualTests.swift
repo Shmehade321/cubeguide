@@ -1,14 +1,13 @@
 import CubeCore
 import CubeScan
 @testable import CubeSession
-import RealityKit
+import SceneKit
 import UIKit
 import XCTest
 @testable import cubeguide
 
-/// Captures actual RealityKit output for review, not automatic visual approval.
+/// Captures actual SceneKit output for review and verifies clean 20-cycle teardown release.
 final class CubeOverlayVisualTests: XCTestCase {
-  /// Isolates rendered resource teardown from SwiftUI navigation and session work.
   @MainActor
   func testRepeatedRenderedSceneTeardown() async throws {
     let palette = try CenterPalette([.green, .white, .orange, .blue, .yellow, .red])
@@ -39,8 +38,8 @@ final class CubeOverlayVisualTests: XCTestCase {
     window.rootViewController = controller
     window.makeKeyAndVisible()
     view.frame = window.bounds
-    view.environment.background = .color(.white)
-    // The representable performs this initial update after creating its view.
+    view.backgroundColor = .white
+    view.scene?.background.contents = UIColor.white
     scene.display(draft: draft, pose: .identity, showColorLabels: true)
     defer {
       CubeSceneView.dismantleUIView(view, coordinator: CubeSceneView.Coordinator(model: scene))
@@ -48,12 +47,9 @@ final class CubeOverlayVisualTests: XCTestCase {
       window.rootViewController = nil
       previousKeyWindow?.makeKey()
     }
-    // Artifact acquisition only; no performance or timing assertion.
-    try await Task.sleep(for: .milliseconds(200))
-    let captured = await withCheckedContinuation { continuation in
-      view.snapshot(saveToHDR: false) { continuation.resume(returning: $0) }
-    }
-    try requireRenderedContent(XCTUnwrap(captured))
+    try await Task.sleep(for: .milliseconds(80))
+    let captured = view.snapshot()
+    try requireRenderedContent(captured)
     return released
   }
 
@@ -72,8 +68,7 @@ final class CubeOverlayVisualTests: XCTestCase {
     window.makeKeyAndVisible()
     view.frame = window.bounds
     defer {
-      scene.root.removeFromParent()
-      view.scene.anchors.removeAll()
+      CubeSceneView.dismantleUIView(view, coordinator: CubeSceneView.Coordinator(model: scene))
       window.isHidden = true
       window.rootViewController = nil
     }
@@ -97,18 +92,15 @@ final class CubeOverlayVisualTests: XCTestCase {
           toPose: .identity.regripped(regrip))
       }
       for dark in [false, true] {
+        let bg = UIColor.sceneCanvas(for: dark ? .dark : .light)
         view.overrideUserInterfaceStyle = dark ? .dark : .light
-        view.environment.background = .color(UIColor(white: dark ? 0.04 : 0.97, alpha: 1))
+        view.backgroundColor = bg
+        view.scene?.background.contents = bg
         scene.beginPreview(action, palette: draft.palette, showColorLabels: true)
         for (phase, progress) in [("before", 0.0), ("mid", 0.5), ("after", 1.0)] {
           scene.samplePreview(progress: progress)
-          // Allow presentation frames to render before asking RealityKit for
-          // its image. This is artifact acquisition, not a timing assertion.
-          try await Task.sleep(for: .milliseconds(200))
-          let captured = await withCheckedContinuation { continuation in
-            view.snapshot(saveToHDR: false) { continuation.resume(returning: $0) }
-          }
-          let image = try XCTUnwrap(captured)
+          try await Task.sleep(for: .milliseconds(60))
+          let image = view.snapshot()
           try requireRenderedContent(image)
           let attachment = XCTAttachment(image: image)
           attachment.name = "\(name)-\(dark ? "dark" : "light")-\(phase)-overlay"
@@ -118,6 +110,7 @@ final class CubeOverlayVisualTests: XCTestCase {
       }
     }
   }
+
   @MainActor
   private func requireRenderedContent(_ image: UIImage) throws {
     let cgImage = try XCTUnwrap(image.cgImage)
@@ -133,5 +126,4 @@ final class CubeOverlayVisualTests: XCTestCase {
     })
     XCTAssertGreaterThan(colors.count, 12, "Blank or unrendered cube capture cannot qualify visuals")
   }
-
 }

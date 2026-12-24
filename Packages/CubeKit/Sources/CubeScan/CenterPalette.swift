@@ -23,4 +23,9 @@ public struct CenterPalette: Equatable, Sendable, Codable {
     }
     try self.init(colors)
   }
+
+  /// Standard Western color scheme (Up: White, Right: Red, Front: Green, Down: Yellow, Left: Orange, Back: Blue).
+  public static let standardWestern = try! CenterPalette([
+    .white, .red, .green, .yellow, .orange, .blue,
+  ])
 }

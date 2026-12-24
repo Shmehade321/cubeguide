@@ -29,6 +29,7 @@ public enum GuideArchive {
     let pendingPrepared: Bool
     let completion: CompletionKind?
     let recoveryRequired: Bool?
+    let style: GuideStyle?
   }
   private static func validCompletion(_ completion: CompletionKind?, progress: GuideProgress)
     -> Bool
@@ -59,7 +60,8 @@ public enum GuideArchive {
       saveID: request.id, acknowledgedActions: progress.acknowledgedActions,
       moveIndex: progress.moveIndex, pose: progress.pose, state: progress.state,
       pendingAction: progress.pending?.id, pendingPrepared: request.pendingPrepared,
-      completion: request.kind.completion, recoveryRequired: request.kind == .recovery ? true : nil)
+      completion: request.kind.completion, recoveryRequired: request.kind == .recovery ? true : nil,
+      style: progress.style)
     return try CheckedArchive.encode(payload)
   }
   public static func decode(_ data: Data) throws -> RestoredGuide {
@@ -74,6 +76,7 @@ public enum GuideArchive {
     ).get()
     let progress = try GuideProgress(
       plan: plan, revision: payload.saveID.revision,
+      style: payload.style ?? .frontOnly,
       acknowledgedActions: payload.acknowledgedActions)
     guard payload.originalHash == plan.originalStateHash,
       payload.moveIndex == progress.moveIndex, payload.pose == progress.pose,

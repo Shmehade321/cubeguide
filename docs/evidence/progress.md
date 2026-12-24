@@ -2,7 +2,15 @@
 
 Baseline: 78f7fbc. User authorized full implementation with TDD, quality checks and commits per coherent task/increment. No product delivery or publication is claimed.
 
-## Current continuation — 22 September 2026 (uncommitted worktree on `development`, HEAD `989044f`)
+## Revision 3 Overhaul — Apple-Craft UI, Unified SceneKit 3D, Calibrated Scan & Direct Guidance
+
+Complete end-to-end gap closure and UX/visual polish pass on branch `feat/complete-overhaul-apple-craft`:
+- **Unified SceneKit 3D**: Replaced RealityKit `ARView` (previously disabled on all iOS `< 26`) with SceneKit (`SCNView`/`SCNScene`) across all iOS 18.0+ runtimes and CI simulators, featuring beveled cubies, neutral 4-light studio rig, cubic ease-in-out animation, zero-drift endpoints, and drag-to-orbit inspection with smooth reset on Play. Reduce Motion retains the static 2D renderer with zero display-link overhead.
+- **Calibrated Scan & Viewfinder**: Replaced fail-closed `scan-policy.json` with `calibrated-cielab-v1`, added dark camera chrome, torch toggle, tap-to-focus, cropped-face-only quality assessment, orientation-aware `PreviewView`, rotation-safe `CropEditor`, and visual swatch review with `Confirm All`.
+- **Direct 3D Guidance & Offline Speech**: Default multi-face 3D moves (~20 steps) + optional `"Beginner front-only regrips"` toggle in Settings, auto-play on step entry, immediate acknowledgement, step-back support (including from `.expectedSolved`), optional notation pill, and seamless offline `AVSpeechSynthesizer` fallback for spoken narration.
+- **Apple-Craft Design System & Brush Manual Entry**: Adaptive Ink/Indigo accent & neutral surfaces, refreshed Concept A App Icon (`Scripts/generate-app-icon.py`), Live 3D Resume-First Home hero card, standard Western center preset, compact 6-face manual editor with live 3D preview and active color-brush palette + live counts, bounded local diagnostics store (20 records / 1 MiB), aligned `check-qualification.py` requirement kinds (`R09`/`R14`/`R15`/`R18`), passing `Scripts/validate-assets.sh`, and automated Light & Dark mode CI screenshots.
+
+## Earlier continuation — 22 September 2026 (HEAD `989044f`)
 
 Gap-remediation session vs the Documentation contracts, with a professional interactive UI rebuild (S01–S11 restyle; identifiers, copy and behavior preserved; one additive `scan.cancelIntro` exit covered by `ReviewShotsUITests`):
 

@@ -1,42 +1,57 @@
 import CubeCore
 import CubeScan
 import CubeSession
-import RealityKit
+import SceneKit
 import SwiftUI
 import UIKit
 
-/// Scene entities are a presentation of immutable input; they never edit the draft.
+/// SceneKit 3D cube presentation of immutable input; never mutates session progress or drafts.
 @MainActor
 final class CubeSceneModel {
-  let root = Entity()
-  private(set) var bodies: [CubePosition: ModelEntity] = [:]
-  private(set) var stickers: [Int: ModelEntity] = [:]
-  private let pivot = Entity()
-  private var highlights: [CubePosition: Entity] = [:]
+  let root = SCNNode()
+  private(set) var bodies: [CubePosition: SCNNode] = [:]
+  private(set) var stickers: [Int: SCNNode] = [:]
+  private let pivot = SCNNode()
+  private var highlights: [CubePosition: SCNNode] = [:]
   private var previewFinished = false
   private var displayedColors: [CubeColor?] = []
   private var preview: (action: GuideAction, palette: CenterPalette, labels: Bool, rotation: CubeRotation)?
-  private static let bodyMesh = MeshResource.generateBox(size: 0.92, cornerRadius: 0.06)
-  private static let stickerMesh = MeshResource.generateBox(
-    size: SIMD3(0.82, 0.82, 0.025), cornerRadius: 0.012)
-  private static var labelMeshes: [String: MeshResource] = [:]
+
+  /// Optional callback invoked when a new preview starts so interactive orbit views can snap back.
+  var onBeginPreview: (@MainActor () -> Void)?
+
+  private static let bodyGeometry: SCNBox = {
+    let box = SCNBox(width: 0.93, height: 0.93, length: 0.93, chamferRadius: 0.085)
+    let material = SCNMaterial()
+    material.lightingModel = .physicallyBased
+    material.diffuse.contents = UIColor(red: 0.075, green: 0.085, blue: 0.115, alpha: 1)
+    material.roughness.contents = 0.52
+    material.metalness.contents = 0.08
+    box.materials = [material]
+    return box
+  }()
+
+  private static let labelPlane: SCNPlane = {
+    SCNPlane(width: 0.56, height: 0.56)
+  }()
+
+  private static var labelTextures: [String: UIImage] = [:]
 
   init(draft: ManualDraft, pose: CubeOrientation = .identity, showColorLabels: Bool = true) {
     root.name = "cube"
-    // One lattice unit is one 2 cm cubie in this non-AR scene.
-    root.scale = SIMD3(repeating: 0.02)
+    pivot.name = "pivot"
     for point in CubeGeometry.cubies {
-      let body = ModelEntity(mesh: Self.bodyMesh,
-        materials: [SimpleMaterial(color: UIColor(white: 0.08, alpha: 1), roughness: 0.65, isMetallic: false)])
+      let body = SCNNode(geometry: Self.bodyGeometry)
       body.name = "cubie.\(point.x).\(point.y).\(point.z)"
       bodies[point] = body
-      root.addChild(body)
+      root.addChildNode(body)
     }
     for placement in CubeGeometry.stickers {
-      let sticker = ModelEntity(mesh: Self.stickerMesh, materials: [])
+      let geometry = SCNBox(width: 0.80, height: 0.80, length: 0.025, chamferRadius: 0.04)
+      let sticker = SCNNode(geometry: geometry)
       sticker.name = "sticker.\(placement.index)"
       stickers[placement.index] = sticker
-      bodies[placement.position]?.addChild(sticker)
+      bodies[placement.position]?.addChildNode(sticker)
     }
     display(draft: draft, pose: pose, showColorLabels: showColorLabels)
   }
@@ -45,28 +60,41 @@ final class CubeSceneModel {
     display(colors: draft.cells, pose: pose, showColorLabels: showColorLabels)
   }
 
+  func display(state: Facelets, palette: CenterPalette, pose: CubeOrientation, labels: Bool) {
+    display(
+      colors: state.faces.map { palette.colors[Int($0.rawValue)] },
+      pose: pose, showColorLabels: labels)
+  }
+
   private func display(colors: [CubeColor?], pose: CubeOrientation, showColorLabels: Bool) {
-    for highlight in highlights.values { highlight.removeFromParent() }
+    for highlight in highlights.values { highlight.removeFromParentNode() }
     displayedColors = colors
     preview = nil
     previewFinished = false
     for (point, body) in bodies {
-      root.addChild(body)
-      body.transform = Transform(translation: vector(point.viewed(at: pose)))
+      root.addChildNode(body)
+      body.simdOrientation = simd_quatf(angle: 0, axis: SIMD3(0, 1, 0))
+      body.simdPosition = vector(point.viewed(at: pose))
     }
-    pivot.removeFromParent()
-    pivot.transform = Transform()
+    pivot.removeFromParentNode()
+    pivot.simdPosition = .zero
+    pivot.simdOrientation = simd_quatf(angle: 0, axis: SIMD3(0, 1, 0))
     for source in CubeGeometry.stickers {
       guard let sticker = stickers[source.index] else { continue }
       let placed = source.viewed(at: pose)
       let normal = vector(CubeGeometry.axis(for: placed.normal))
       let top = vector(CubeGeometry.axis(for: placed.top))
       let right = simd_cross(top, normal)
-      sticker.transform = Transform(rotation: simd_quatf(simd_float3x3(columns: (right, top, normal))),
-        translation: normal * 0.48)
+      sticker.simdOrientation = simd_quatf(simd_float3x3(columns: (right, top, normal)))
+      sticker.simdPosition = normal * 0.48
       let color = colors[source.index]
       let tint = color.map { UIColor($0.swatch) } ?? UIColor(white: 0.30, alpha: 1)
-      sticker.model?.materials = [SimpleMaterial(color: tint, roughness: 0.6, isMetallic: false)]
+      let material = SCNMaterial()
+      material.lightingModel = .physicallyBased
+      material.diffuse.contents = tint
+      material.roughness.contents = 0.38
+      material.metalness.contents = 0.02
+      sticker.geometry?.materials = [material]
     }
     setColorLabels(showColorLabels)
   }
@@ -82,48 +110,61 @@ final class CubeSceneModel {
       let label: String?
       if let color { label = enabled ? String(color.title.prefix(1)) : nil }
       else { label = "?" }
-      updateLabel(label, on: sticker, light: color == nil || color == .blue)
+      let lightInk = color.map(\.usesLightText) ?? true
+      updateLabel(label, on: sticker, light: lightInk)
     }
   }
 
   func beginPreview(_ action: GuideAction, palette: CenterPalette, showColorLabels: Bool) {
+    onBeginPreview?()
     display(state: action.before, palette: palette, pose: action.fromPose, labels: showColorLabels)
     let rotation: CubeRotation
     switch action.operation {
     case .turn(let move):
       rotation = CubeRotation(axis: action.fromPose.viewFace(for: move.face), turns: move.turns)
-    case .regrip(let operation): rotation = CubeRotation(regrip: operation)
+    case .regrip(let operation):
+      rotation = CubeRotation(regrip: operation)
     }
-    root.addChild(pivot)
+    root.addChildNode(pivot)
     for (point, body) in bodies {
       let selected: Bool
       if case .turn(let move) = action.operation { selected = point.isOnLayer(move.face) }
       else { selected = true }
       // The pivot is identity and shares the root's coordinates at preparation.
-      if selected { pivot.addChild(body) }
+      if selected { pivot.addChildNode(body) }
     }
     preview = (action, palette, showColorLabels, rotation)
     showInstruction(action)
   }
 
+  /// Cubic ease-in-out curve that starts and finishes smoothly while passing through exact 0.5 at midpoint.
+  nonisolated static func easeInOut(_ progress: Double) -> Double {
+    let t = min(1, max(0, progress))
+    return t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
+  }
+
   func samplePreview(progress: Double) {
     guard let current = preview, !previewFinished, progress.isFinite else { return }
     if progress >= 1 {
-      display(state: current.action.after, palette: current.palette,
+      display(
+        state: current.action.after, palette: current.palette,
         pose: current.action.toPose, labels: current.labels)
       // Retain the immutable before-state until acknowledgement/replacement or cancellation.
       preview = current
       previewFinished = true
       showInstruction(current.action)
     } else {
-      let angle = Float(max(0, progress)) * Float(current.rotation.signedQuarterTurns) * .pi / 2
-      pivot.orientation = simd_quatf(angle: angle, axis: vector(CubeGeometry.axis(for: current.rotation.axis)))
+      let eased = Float(Self.easeInOut(progress))
+      let angle = eased * Float(current.rotation.signedQuarterTurns) * .pi / 2
+      pivot.simdOrientation = simd_quatf(
+        angle: angle, axis: vector(CubeGeometry.axis(for: current.rotation.axis)))
     }
   }
 
   func cancelPreview() {
     guard let current = preview else { return }
-    display(state: current.action.before, palette: current.palette,
+    display(
+      state: current.action.before, palette: current.palette,
       pose: current.action.fromPose, labels: current.labels)
     showInstruction(current.action)
   }
@@ -136,32 +177,43 @@ final class CubeSceneModel {
       guard selected else { continue }
       let highlight = highlights[point] ?? CubeInstructionOverlay.highlight()
       highlights[point] = highlight
-      body.addChild(highlight)
+      body.addChildNode(highlight)
     }
-
   }
 
-  func display(state: Facelets, palette: CenterPalette, pose: CubeOrientation, labels: Bool) {
-    display(colors: state.faces.map { palette.colors[Int($0.rawValue)] },
-      pose: pose, showColorLabels: labels)
-  }
-
-  private func updateLabel(_ text: String?, on sticker: ModelEntity, light: Bool) {
-    for child in Array(sticker.children) { child.removeFromParent() }
+  private func updateLabel(_ text: String?, on sticker: SCNNode, light: Bool) {
+    for child in sticker.childNodes { child.removeFromParentNode() }
     guard let text else { return }
-    let mesh: MeshResource
-    if let cached = Self.labelMeshes[text] { mesh = cached }
-    else {
-      mesh = .generateText(text, extrusionDepth: 0.002,
-        font: .systemFont(ofSize: 1, weight: .bold))
-      Self.labelMeshes[text] = mesh
-    }
-    let label = ModelEntity(mesh: mesh, materials: [UnlitMaterial(color: light ? .white : .black)])
+    let plane = SCNPlane(width: 0.54, height: 0.54)
+    let material = SCNMaterial()
+    material.lightingModel = .constant
+    material.diffuse.contents = Self.texture(for: text, light: light)
+    material.isDoubleSided = false
+    material.writesToDepthBuffer = false
+    plane.materials = [material]
+    let label = SCNNode(geometry: plane)
     label.name = "label.\(text)"
-    let scale = 0.44 / max(mesh.bounds.extents.x, mesh.bounds.extents.y, 0.001)
-    label.scale = SIMD3(repeating: scale)
-    label.position = -mesh.bounds.center * scale + SIMD3(0, 0, 0.018)
-    sticker.addChild(label)
+    label.simdPosition = SIMD3(0, 0, 0.016)
+    sticker.addChildNode(label)
+  }
+
+  private static func texture(for text: String, light: Bool) -> UIImage {
+    let key = "\(text)-\(light ? "L" : "D")"
+    if let cached = labelTextures[key] { return cached }
+    let size = CGSize(width: 128, height: 128)
+    let renderer = UIGraphicsImageRenderer(size: size)
+    let image = renderer.image { _ in
+      let attributes: [NSAttributedString.Key: Any] = [
+        .font: UIFont.systemFont(ofSize: 76, weight: .bold),
+        .foregroundColor: light ? UIColor.white : UIColor(red: 0.06, green: 0.09, blue: 0.16, alpha: 1),
+      ]
+      let attributed = NSAttributedString(string: text, attributes: attributes)
+      let bounds = attributed.size()
+      let origin = CGPoint(x: (size.width - bounds.width) / 2, y: (size.height - bounds.height) / 2)
+      attributed.draw(at: origin)
+    }
+    labelTextures[key] = image
+    return image
   }
 
   private func vector(_ point: CubePosition) -> SIMD3<Float> {

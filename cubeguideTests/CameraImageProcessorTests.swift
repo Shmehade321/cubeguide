@@ -55,6 +55,37 @@ func cameraQualityHints() {
   #expect(CameraQuality.assess([0, 0, 0]).hints.count == 1)
 }
 
+@Test("Camera quality croppedRegion ignores bright glare outside the cube crop")
+@MainActor
+func cameraQualityCroppedRegionIgnoresBackgroundGlare() throws {
+  let width = 100
+  let height = 100
+  var rgb = Array(repeating: UInt8(255), count: width * height * 3)
+  // Fill the central 50%x50% cube region with alternating mid-tone sticker squares (zero glare).
+  for y in 25..<75 {
+    for x in 25..<75 {
+      let idx = (y * width + x) * 3
+      let bright = ((x / 10) + (y / 10)).isMultiple(of: 2)
+      rgb[idx] = bright ? 180 : 60
+      rgb[idx + 1] = bright ? 70 : 140
+      rgb[idx + 2] = bright ? 60 : 190
+    }
+  }
+  let fullAssessment = CameraQuality.assess(rgb)
+  #expect(fullAssessment.hints.contains { $0.contains("glare") })
+
+  let corners = try [
+    ImagePoint(x: 0.25, y: 0.25),
+    ImagePoint(x: 0.75, y: 0.25),
+    ImagePoint(x: 0.75, y: 0.75),
+    ImagePoint(x: 0.25, y: 0.75),
+  ]
+  let cropped = CameraQuality.croppedRegion(rgb: rgb, width: width, height: height, corners: corners)
+  let croppedAssessment = CameraQuality.assess(cropped)
+  #expect(!croppedAssessment.hints.contains { $0.contains("glare") })
+  #expect(!croppedAssessment.hints.contains { $0.contains("direct light") })
+}
+
 @MainActor
 @Test("Camera processing normalizes, bounds, and samples an upright RGB image")
 func cameraImageProcessorProducesBoundedFace() throws {

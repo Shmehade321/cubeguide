@@ -10,10 +10,10 @@ from datetime import datetime
 RELEASE_KINDS = {
     'R01': {'test-summary'}, 'R02': {'camera-report'}, 'R03': {'camera-report'},
     'R04': {'test-summary'}, 'R05': {'test-summary'}, 'R06': {'benchmark-report'},
-    'R07': {'test-summary'}, 'R08': {'device-report'}, 'R09': {'mutation-report'},
+    'R07': {'test-summary'}, 'R08': {'device-report'}, 'R09': {'lifecycle-report', 'mutation-report'},
     'R10': {'device-report'}, 'R11': {'test-summary'}, 'R12': {'accessibility-report'},
-    'R13': {'benchmark-report'}, 'R14': {'privacy-report'}, 'R15': {'accessibility-report'},
-    'R16': {'visual-report'}, 'R17': {'media-report'}, 'R18': {'lifecycle-report'},
+    'R13': {'benchmark-report'}, 'R14': {'test-summary', 'mutation-report'}, 'R15': {'visual-report'},
+    'R16': {'visual-report'}, 'R17': {'media-report'}, 'R18': {'privacy-report'},
     'R19': {'archive-report'}, 'R20': {'archive-report'},
 }
 NIGHTLY_KINDS = {

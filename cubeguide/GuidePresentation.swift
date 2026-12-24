@@ -154,7 +154,7 @@ final class GuidePresentation: GuidePlayback {
       }
       let phrases = PhraseCatalog.pose(
         front: color(.front), top: color(.up), right: color(.right))
-        + [PhraseCatalog.phrase(for: action.operation)]
+        + [PhraseCatalog.phrase(for: action)]
       playSequence(
         phrases[...], enabled: effectivePreferences.narration,
         generation: generation, finished: startAnimation)

@@ -1,7 +1,7 @@
 import CubeCore
 import CubeScan
 import CubeSession
-import RealityKit
+import SceneKit
 import SwiftUI
 
 /// The session remains the only authority for physical progress and persistence.
@@ -9,144 +9,62 @@ struct GuideFlowView: View {
   let controller: SessionController
   let presentation: GuidePresentation
   @State private var comparisonAfter = false
+  @State private var orbitResetToken = 0
+  @State private var isOrbited = false
   @Environment(\.dynamicTypeSize) private var textSize
+  @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
   private var controlsLayout: AnyLayout {
     textSize.isAccessibilitySize
       ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
   }
-  @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
   private var showingAfter: Bool {
     comparisonAfter || controller.session.preview == .finished
       || (presentation.reduceMotion && presentation.staticPlayer?.showingAfter == true)
   }
 
+  private var isSavingStep: Bool {
+    [.preparingAction, .savingAcknowledgement].contains(controller.session.phase)
+  }
+
   var body: some View {
     ScreenScaffold {
-      VStack(alignment: .leading, spacing: 8) {
-        HStack(spacing: 8) {
-          Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
-          Text("Solution verified").accessibilityIdentifier("solve.verified")
-        }
-        .font(.headline)
-        if let progress = controller.session.guideProgress {
-          Text("\(progress.plan.moves.count) moves in the verified solution.")
-            .font(.caption).foregroundStyle(.secondary)
-            .accessibilityIdentifier("solve.moveCount")
-          Text("Step \(progress.acknowledgedActions + 1) of \(progress.actions.count)")
-            .font(.headline)
-            .accessibilityIdentifier("guide.progress")
-        }
-      }.card()
+      if let progress = controller.session.guideProgress {
+        progressHeader(progress)
+      }
       if let action = controller.session.pendingAction {
-        VStack(spacing: 12) {
-          Text(caption(action)).font(.headline).multilineTextAlignment(.center)
-          Text(showingAfter ? "Expected after this action" : presentation.previewDescription)
-            .foregroundStyle(.secondary)
-            .accessibilityIdentifier("guide.previewState")
-          if presentation.reduceMotion, let palette = controller.palette {
-            StaticGuideView(
-              action: action, palette: palette, after: showingAfter,
-              showColorLabels: controller.preferences.colorLabelsEnabled(
-                differentiateWithoutColor: differentiate))
-          } else if let scene = presentation.scene {
-            GuideSceneSurface(
-              model: scene,
-              showColorLabels:
-                controller.preferences.colorLabelsEnabled(differentiateWithoutColor: differentiate)
-            )
-            .frame(height: 220)
-            .accessibilityLabel("Cube demonstration")
-            .accessibilityIdentifier("guide.animatedCube")
-            if let palette = controller.palette {
-              GuideDirectionDiagram(action: action, palette: palette, after: showingAfter)
-            }
-          }
-          Text(anchors(action)).font(.subheadline).multilineTextAlignment(.center)
-            .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .card()
-        VStack(spacing: 12) {
-          if [.preparingAction, .savingAcknowledgement].contains(controller.session.phase) {
-            ProgressView("Saving your progress…")
-              .frame(maxWidth: .infinity, alignment: .leading)
-          } else if [.resumeCheck, .storageError].contains(controller.session.phase) {
-            Text(
-              "Compare your physical cube before continuing. If a regrip was interrupted, return to the pictured holding position."
-            )
-            .foregroundStyle(.secondary)
-            controlsLayout {
-              Button("Show before") {
-                comparisonAfter = false
-                presentation.showComparison(after: false)
-              }.accessibilityIdentifier("guide.showBefore")
-              Button("Show expected after") {
-                comparisonAfter = true
-                presentation.showComparison(after: true)
-              }.accessibilityIdentifier("guide.showAfter")
-            }
-            Button("Matches after") { controller.send(.compare(.after)) }
-              .accessibilityIdentifier("guide.matchesAfter")
-              .disabled(!controller.session.preparationDurable)
-            Button("Matches before") { controller.send(.compare(.before)) }
-              .accessibilityIdentifier("guide.matchesBefore")
-            Button("Not sure—start again") { controller.send(.compare(.uncertain)) }
-              .accessibilityIdentifier("guide.uncertain")
-          } else if !controller.session.aligned {
-            Text("Match the front and top colors before starting.")
-              .foregroundStyle(.secondary)
-            CTAButton(
-              "I'm holding it like this", identifier: "guide.align", kind: .primary
-            ) {
-              controller.send(.confirmAlignment)
-            }
-          } else {
-            controlsLayout {
-              Button(controller.session.preview == .paused ? "Continue preview" : "Play") {
-                controller.send(.play)
-              }.accessibilityIdentifier("guide.play").disabled(
-                controller.session.preview == .playing)
-              Button("Pause") { controller.send(.pause) }
-                .accessibilityIdentifier("guide.pause").disabled(
-                  controller.session.preview != .playing)
-              Button("Replay") { controller.send(.replay) }.accessibilityIdentifier("guide.replay")
-            }
-            CTAButton(
-              acknowledgement(action), identifier: "guide.acknowledge", kind: .primary
-            ) {
-              // A duplicate tap is ignored silently rather than reported as a mistake.
-              switch controller.send(.acknowledge(action.id)) {
-              case .accepted:
-                HapticFeedback.light(
-                  enabled: controller.preferences.haptics,
-                  effectsEnabled: controller.preferences.effects)
-              case .rejected:
-                HapticFeedback.warning(
-                  enabled: controller.preferences.haptics,
-                  effectsEnabled: controller.preferences.effects)
-              case .ignored:
-                break
-              }
-            }
-            .disabled(controller.session.preview != .finished)
-          }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
-        .buttonStyle(.bordered).controlSize(.large)
+        stageCard(action)
+        controlsCard(action)
       }
       if controller.session.phase == .guide {
-        Button("My cube looks different") { controller.send(.mismatch) }
-          .frame(maxWidth: .infinity, minHeight: 44)
-          .accessibilityIdentifier("guide.mismatch")
+        Button {
+          controller.send(.mismatch)
+        } label: {
+          Label("My cube looks different", systemImage: "arrow.triangle.2.circlepath")
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .accessibilityIdentifier("guide.mismatch")
       }
     }
     .task(id: controller.session.pendingAction?.id) {
       comparisonAfter = false
+      isOrbited = false
+      orbitResetToken &+= 1
       presentation.setReduceMotion(reduceMotion || CubeRendererPolicy.requiresStaticRenderer())
       presentation.refreshLabels(differentiateWithoutColor: differentiate)
       presentation.prepare()
+      triggerAutoPlayIfEligible()
+    }
+    .onChange(of: controller.session.aligned) { _, aligned in
+      if aligned { triggerAutoPlayIfEligible() }
+    }
+    .onChange(of: controller.session.phase) { _, phase in
+      comparisonAfter = false
+      if phase == .guide { triggerAutoPlayIfEligible() }
     }
     .onChange(of: differentiate) { _, value in
       presentation.refreshLabels(differentiateWithoutColor: value)
@@ -154,8 +72,285 @@ struct GuideFlowView: View {
     .onChange(of: reduceMotion) { _, value in
       presentation.setReduceMotion(value || CubeRendererPolicy.requiresStaticRenderer())
     }
-    .onChange(of: controller.session.phase) { _, _ in comparisonAfter = false }
     .onDisappear { presentation.stop() }
+  }
+
+  private func triggerAutoPlayIfEligible() {
+    guard controller.preferences.autoPlaySteps,
+      !presentation.reduceMotion,
+      controller.session.phase == .guide,
+      controller.session.aligned,
+      controller.session.preparationDurable,
+      controller.session.preview == .idle
+    else { return }
+    _ = controller.send(.play)
+  }
+
+  private func progressHeader(_ progress: GuideProgress) -> some View {
+    let total = max(1, progress.actions.count)
+    let step = min(total, progress.acknowledgedActions + 1)
+    let fraction = Double(progress.acknowledgedActions) / Double(total)
+    let percent = Int((fraction * 100).rounded())
+
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Text("Step \(step) of \(total)")
+          .font(.headline.weight(.bold))
+          .accessibilityIdentifier("guide.progress")
+        Text("\(percent)%")
+          .font(.caption.weight(.semibold))
+          .padding(.horizontal, 8)
+          .padding(.vertical, 2)
+          .background(Color.appAccentSoft, in: Capsule())
+          .foregroundStyle(Color.accentColor)
+        Spacer()
+        HStack(spacing: 4) {
+          Image(systemName: "checkmark.seal.fill")
+            .foregroundStyle(Color.appSuccess)
+            .accessibilityHidden(true)
+          Text("Solution verified")
+            .accessibilityIdentifier("solve.verified")
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.secondary)
+      }
+      ProgressView(value: fraction)
+        .tint(Color.accentColor)
+      Text("\(progress.plan.moves.count) moves in the verified solution.")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .accessibilityIdentifier("solve.moveCount")
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 10)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 16, style: .continuous)
+        .stroke(Color.appBorder, lineWidth: 1)
+    )
+  }
+
+  private func stageCard(_ action: GuideAction) -> some View {
+    let info = PhraseCatalog.instruction(for: action)
+    return VStack(spacing: 10) {
+      HStack(alignment: .top, spacing: 10) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text(info.headline)
+            .font(.headline.weight(.bold))
+            .fixedSize(horizontal: false, vertical: true)
+          Text(info.detail)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        Spacer(minLength: 4)
+        if controller.preferences.showMoveNotation {
+          Text(info.notation)
+            .font(.system(.callout, design: .monospaced).weight(.bold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.appAccentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .foregroundStyle(Color.accentColor)
+            .accessibilityLabel("Notation \(info.notation)")
+            .accessibilityIdentifier("guide.notation")
+        }
+      }
+
+      if !presentation.reduceMotion {
+        Text(showingAfter ? "Expected after this action" : presentation.previewDescription)
+          .font(.caption.weight(.medium))
+          .foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .accessibilityIdentifier("guide.previewState")
+      }
+
+      if presentation.reduceMotion, let palette = controller.palette {
+        StaticGuideView(
+          action: action, palette: palette, after: showingAfter,
+          showColorLabels: controller.preferences.colorLabelsEnabled(
+            differentiateWithoutColor: differentiate))
+      } else if let scene = presentation.scene {
+        ZStack(alignment: .topTrailing) {
+          GuideSceneSurface(
+            model: scene,
+            showColorLabels: controller.preferences.colorLabelsEnabled(
+              differentiateWithoutColor: differentiate),
+            orbitResetToken: orbitResetToken,
+            onOrbitChanged: { isOrbited = $0 }
+          )
+          .frame(height: 224)
+          .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+          .accessibilityLabel("Cube demonstration")
+          .accessibilityIdentifier("guide.animatedCube")
+
+          if isOrbited {
+            Button("Reset angle") {
+              orbitResetToken &+= 1
+              isOrbited = false
+            }
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(.ultraThinMaterial, in: Capsule())
+            .padding(8)
+            .accessibilityIdentifier("guide.resetAngle")
+          }
+        }
+        if let palette = controller.palette {
+          GuideDirectionDiagram(action: action, palette: palette, after: showingAfter)
+        }
+      }
+
+      Text(anchors(action))
+        .font(.caption.weight(.medium))
+        .multilineTextAlignment(.center)
+        .foregroundStyle(.secondary)
+    }
+    .frame(maxWidth: .infinity)
+    .card()
+  }
+
+  private func controlsCard(_ action: GuideAction) -> some View {
+    VStack(spacing: 10) {
+      if [.resumeCheck, .storageError].contains(controller.session.phase) {
+        Text(
+          "Compare your physical cube before continuing. If a regrip was interrupted, return to the pictured holding position."
+        )
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        controlsLayout {
+          Button("Show before") {
+            comparisonAfter = false
+            presentation.showComparison(after: false)
+          }
+          .frame(maxWidth: .infinity, minHeight: 44)
+          .buttonStyle(.bordered)
+          .accessibilityIdentifier("guide.showBefore")
+
+          Button("Show expected after") {
+            comparisonAfter = true
+            presentation.showComparison(after: true)
+          }
+          .frame(maxWidth: .infinity, minHeight: 44)
+          .buttonStyle(.bordered)
+          .accessibilityIdentifier("guide.showAfter")
+        }
+        CTAButton("Matches before", identifier: "guide.matchesBefore", kind: .primary) {
+          controller.send(.compare(.before))
+        }
+        CTAButton("Matches after", identifier: "guide.matchesAfter", kind: .secondary) {
+          controller.send(.compare(.after))
+        }
+        .disabled(!controller.session.preparationDurable)
+        Button("Not sure—start again") { controller.send(.compare(.uncertain)) }
+          .frame(maxWidth: .infinity, minHeight: 44)
+          .buttonStyle(.bordered)
+          .accessibilityIdentifier("guide.uncertain")
+      } else if !controller.session.aligned {
+        Text("Hold your cube with the front and top colors matching above.")
+          .font(.subheadline)
+          .foregroundStyle(.secondary)
+        CTAButton(
+          "I'm holding it like this", symbol: "hand.thumbsup.fill", identifier: "guide.align",
+          kind: .primary
+        ) {
+          controller.send(.confirmAlignment)
+        }
+        .disabled(isSavingStep)
+      } else {
+        controlsLayout {
+          if controller.session.guideProgress?.canStepBack == true {
+            Button {
+              HapticFeedback.selection(enabled: controller.preferences.haptics)
+              controller.send(.stepBack)
+            } label: {
+              Label("Back", systemImage: "chevron.backward")
+                .font(.subheadline.weight(.medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.bordered)
+            .disabled(isSavingStep)
+            .accessibilityLabel("Back")
+            .accessibilityIdentifier("guide.back")
+          }
+
+          Button {
+            orbitResetToken &+= 1
+            isOrbited = false
+            controller.send(.play)
+          } label: {
+            Label(
+              controller.session.preview == .paused ? "Continue" : "Play",
+              systemImage: "play.fill"
+            )
+            .font(.subheadline.weight(.medium))
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, minHeight: 44)
+          }
+          .buttonStyle(.bordered)
+          .accessibilityLabel(controller.session.preview == .paused ? "Continue preview" : "Play")
+          .accessibilityIdentifier("guide.play")
+          .disabled(isSavingStep || controller.session.preview == .playing)
+
+          Button {
+            controller.send(.pause)
+          } label: {
+            Label("Pause", systemImage: "pause.fill")
+              .font(.subheadline.weight(.medium))
+              .lineLimit(1)
+              .minimumScaleFactor(0.8)
+              .frame(maxWidth: .infinity, minHeight: 44)
+          }
+          .buttonStyle(.bordered)
+          .accessibilityLabel("Pause")
+          .accessibilityIdentifier("guide.pause")
+          .disabled(isSavingStep || controller.session.preview != .playing)
+
+          Button {
+            orbitResetToken &+= 1
+            isOrbited = false
+            controller.send(.replay)
+          } label: {
+            Label("Replay", systemImage: "arrow.counterclockwise")
+              .font(.subheadline.weight(.medium))
+              .lineLimit(1)
+              .minimumScaleFactor(0.8)
+              .frame(maxWidth: .infinity, minHeight: 44)
+          }
+          .buttonStyle(.bordered)
+          .disabled(isSavingStep)
+          .accessibilityLabel("Replay")
+          .accessibilityIdentifier("guide.replay")
+        }
+
+        CTAButton(
+          acknowledgement(action),
+          symbol: isSavingStep ? nil : "checkmark",
+          identifier: "guide.acknowledge",
+          kind: .primary
+        ) {
+          switch controller.send(.acknowledge(action.id)) {
+          case .accepted:
+            HapticFeedback.light(
+              enabled: controller.preferences.haptics,
+              effectsEnabled: controller.preferences.effects)
+          case .rejected:
+            HapticFeedback.warning(
+              enabled: controller.preferences.haptics,
+              effectsEnabled: controller.preferences.effects)
+          case .ignored:
+            break
+          }
+        }
+        .disabled(isSavingStep)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .card()
   }
 
   private func anchors(_ action: GuideAction) -> String {
@@ -166,28 +361,54 @@ struct GuideFlowView: View {
     }
     return "Front: \(color(.front)) · Top: \(color(.up)) · Right: \(color(.right))"
   }
+
   private func acknowledgement(_ action: GuideAction) -> String {
     if case .regrip = action.operation { return "I'm holding it like this" }
     return "I did this move"
   }
-  private func caption(_ action: GuideAction) -> String {
-    PhraseCatalog.phrase(for: action.operation).caption
-  }
 }
 
-/// SwiftUI updates must never reset the model's in-flight animation.
+/// Interactive SceneKit surface for guided moves; SwiftUI updates never reset an active preview.
 struct GuideSceneSurface: UIViewRepresentable {
   let model: CubeSceneModel
   let showColorLabels: Bool
+  var orbitResetToken: Int = 0
+  var onOrbitChanged: ((Bool) -> Void)? = nil
   @Environment(\.colorScheme) private var colorScheme
-  func makeUIView(context: Context) -> ARView { CubeSceneView.makeView(model: model) }
-  func updateUIView(_ view: ARView, context: Context) {
-    model.setColorLabels(showColorLabels)
-    view.environment.background = .color(
-      colorScheme == .dark ? UIColor(white: 0.04, alpha: 1) : UIColor(white: 0.97, alpha: 1))
+
+  @MainActor
+  final class Coordinator {
+    var orbitController: CubeOrbitController?
+    var lastResetToken: Int = 0
   }
-  static func dismantleUIView(_ view: ARView, coordinator: ()) {
-    view.scene.anchors.removeAll()
+
+  func makeCoordinator() -> Coordinator { Coordinator() }
+
+  func makeUIView(context: Context) -> SCNView {
+    let (view, orbit) = CubeSceneView.makeInteractiveView(
+      model: model, interactive: true, onOrbitChanged: onOrbitChanged)
+    context.coordinator.orbitController = orbit
+    context.coordinator.lastResetToken = orbitResetToken
+    model.onBeginPreview = { [weak orbit] in
+      orbit?.reset(animated: true)
+    }
+    return view
+  }
+
+  func updateUIView(_ view: SCNView, context: Context) {
+    model.setColorLabels(showColorLabels)
+    if context.coordinator.lastResetToken != orbitResetToken {
+      context.coordinator.lastResetToken = orbitResetToken
+      context.coordinator.orbitController?.reset(animated: true)
+    }
+    let background = UIColor.sceneCanvas(for: colorScheme)
+    view.backgroundColor = background
+    view.scene?.background.contents = background
+  }
+
+  static func dismantleUIView(_ view: SCNView, coordinator: Coordinator) {
+    view.scene?.rootNode.childNodes.forEach { $0.removeFromParentNode() }
+    view.scene = nil
     view.isHidden = true
   }
 }

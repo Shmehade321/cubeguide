@@ -22,6 +22,9 @@ public struct ActionID: Equatable, Hashable, Sendable, Codable {
       actionIndex: values.decode(Int.self, forKey: .actionIndex))
   }
 }
+public enum GuideStyle: String, Codable, CaseIterable, Sendable {
+  case direct, frontOnly
+}
 public enum GuideOperation: Equatable, Sendable {
   case regrip(Regrip)
   case turn(Move)
@@ -35,15 +38,23 @@ public struct GuideAction: Equatable, Sendable {
   public let toPose: CubeOrientation
   public var demonstratedMove: Move? {
     guard case .turn(let move) = operation else { return nil }
-    return Move(face: .front, turns: move.turns)
+    return Move(face: fromPose.viewFace(for: move.face), turns: move.turns)
   }
 }
 public enum GuidePlanner {
   public static func actions(
     for move: Move, at pose: CubeOrientation, state: Facelets,
-    sessionRevision: UInt64, moveIndex: Int
+    sessionRevision: UInt64, moveIndex: Int, style: GuideStyle = .frontOnly
   ) throws -> [GuideAction] {
     _ = try ActionID(sessionRevision: sessionRevision, moveIndex: moveIndex, actionIndex: 0)
+    if style == .direct {
+      let id = try ActionID(sessionRevision: sessionRevision, moveIndex: moveIndex, actionIndex: 0)
+      return [
+        GuideAction(
+          id: id, operation: .turn(move), before: state,
+          after: state.applying([move]), fromPose: pose, toPose: pose)
+      ]
+    }
     let path = try regrips(toFront: move.face, from: pose)
     var current = pose
     var actions: [GuideAction] = []

@@ -10,6 +10,12 @@ struct Phrase: Codable, Equatable, Sendable {
   var filename: String { "\(id).m4a" }
 }
 
+struct StepInstruction: Equatable, Sendable {
+  let headline: String
+  let detail: String
+  let notation: String
+}
+
 enum PhraseCatalog {
   static let all: [Phrase] = [
     Phrase(id: "N01", caption: "Turn the front face clockwise one quarter turn."),
@@ -62,6 +68,73 @@ enum PhraseCatalog {
     return all[index]
   }
 
+  /// Resolves the spoken phrase for any guide action, including direct multi-face turns.
+  static func phrase(for action: GuideAction) -> Phrase {
+    switch action.operation {
+    case .regrip:
+      return phrase(for: action.operation)
+    case .turn(let move):
+      let viewed = action.fromPose.viewFace(for: move.face)
+      if viewed == .front { return phrase(for: action.operation) }
+      let faceName = spokenFaceName(viewed)
+      let caption: String
+      switch move.turns {
+      case .clockwise:
+        caption = "Turn the \(faceName) face clockwise one quarter turn."
+      case .counterclockwise:
+        caption = "Turn the \(faceName) face counterclockwise one quarter turn."
+      case .half:
+        caption = "Turn the \(faceName) face halfway around."
+      }
+      return Phrase(id: "D.\(viewed.code).\(move.turns.rawValue)", caption: caption)
+    }
+  }
+
+  /// Structured UI instruction for the guide stage header and optional notation badge.
+  static func instruction(for action: GuideAction) -> StepInstruction {
+    switch action.operation {
+    case .regrip(let regrip):
+      let notation: String
+      switch regrip {
+      case .yawLeft: notation = "y"
+      case .yawRight: notation = "y'"
+      case .topToward: notation = "x'"
+      case .bottomToward: notation = "x"
+      case .rollClockwise: notation = "z"
+      case .rollCounterclockwise: notation = "z'"
+      }
+      return StepInstruction(
+        headline: phrase(for: action.operation).caption,
+        detail: "Turn the whole cube together without twisting a layer",
+        notation: notation)
+    case .turn(let move):
+      let viewed = action.fromPose.viewFace(for: move.face)
+      let faceName = spokenFaceName(viewed)
+      let displayed = Move(face: viewed, turns: move.turns)
+      let detail: String
+      switch move.turns {
+      case .clockwise: detail = "90° clockwise · Move only the \(faceName) layer"
+      case .counterclockwise: detail = "90° counter-clockwise · Move only the \(faceName) layer"
+      case .half: detail = "180° half turn · Move only the \(faceName) layer"
+      }
+      return StepInstruction(
+        headline: phrase(for: action).caption,
+        detail: detail,
+        notation: displayed.notation)
+    }
+  }
+
+  private static func spokenFaceName(_ face: Face) -> String {
+    switch face {
+    case .up: "top"
+    case .right: "right"
+    case .front: "front"
+    case .down: "bottom"
+    case .left: "left"
+    case .back: "back"
+    }
+  }
+
   static func pose(front: CubeColor, top: CubeColor, right: CubeColor) -> [Phrase] {
     [all[15], color(front), all[16], color(top), all[17], color(right)]
   }
@@ -93,11 +166,23 @@ extension InstructionAudio {
 @MainActor
 final class AudioCoordinator: NSObject, InstructionAudio, AVAudioPlayerDelegate {
   private var player: AVAudioPlayer?
+  private lazy var synthesizer = AVSpeechSynthesizer()
   private var completion: (@MainActor @Sendable () -> Void)?
   private var interruptionHandler: (@MainActor @Sendable () -> Void)?
   private var observers: [NSObjectProtocol] = []
+  private let resourceLookup: (String) -> URL?
+  private let speechEnabled: Bool
+  private(set) var lastSpokenCaption: String?
 
-  override init() {
+  convenience override init() {
+    self.init(
+      resourceLookup: { Bundle.main.url(forResource: $0, withExtension: "m4a") },
+      speechEnabled: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil)
+  }
+
+  init(resourceLookup: @escaping (String) -> URL?, speechEnabled: Bool = true) {
+    self.resourceLookup = resourceLookup
+    self.speechEnabled = speechEnabled
     super.init()
     let center = NotificationCenter.default
     observers.append(
@@ -124,30 +209,49 @@ final class AudioCoordinator: NSObject, InstructionAudio, AVAudioPlayerDelegate 
 
   func play(_ phrase: Phrase, enabled: Bool, finished: @escaping @MainActor @Sendable () -> Void) {
     stop()
-    guard enabled, !UIAccessibility.isVoiceOverRunning,
-      let url = Bundle.main.url(forResource: phrase.id, withExtension: "m4a")
-    else {
+    guard enabled, !UIAccessibility.isVoiceOverRunning else {
       finished()
       return
     }
-    do {
-      let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.ambient, mode: .spokenAudio, options: [.mixWithOthers])
-      try session.setActive(true)
-      let player = try AVAudioPlayer(contentsOf: url)
-      player.delegate = self
-      player.prepareToPlay()
-      self.player = player
-      completion = finished
-      if !player.play() { complete() }
-    } catch {
-      finished()
+    if let url = resourceLookup(phrase.id) {
+      do {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.ambient, mode: .spokenAudio, options: [.mixWithOthers])
+        try session.setActive(true)
+        let player = try AVAudioPlayer(contentsOf: url)
+        player.delegate = self
+        player.prepareToPlay()
+        self.player = player
+        completion = finished
+        if !player.play() { complete() }
+      } catch {
+        finished()
+      }
+      return
     }
+    // Offline on-device speech fallback when studio .m4a recordings are not bundled.
+    // Spoken concurrently with the animation so playback begins immediately without stalling.
+    lastSpokenCaption = phrase.caption
+    if speechEnabled {
+      do {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.ambient, mode: .spokenAudio, options: [.mixWithOthers])
+        try session.setActive(true)
+      } catch {}
+      let utterance = AVSpeechUtterance(string: phrase.caption)
+      utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
+      utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.98
+      synthesizer.speak(utterance)
+    }
+    finished()
   }
 
   func pause() {
     player?.stop()
     player = nil
+    if speechEnabled && synthesizer.isSpeaking {
+      synthesizer.stopSpeaking(at: .immediate)
+    }
     completion = nil
   }
 
@@ -186,6 +290,11 @@ final class AudioCoordinator: NSObject, InstructionAudio, AVAudioPlayerDelegate 
 
 @MainActor
 enum HapticFeedback {
+  static func selection(enabled: Bool) {
+    guard enabled else { return }
+    let generator = UISelectionFeedbackGenerator()
+    generator.selectionChanged()
+  }
   static func light(enabled: Bool, effectsEnabled: Bool = false) {
     EffectAudio.shared.play("E01", enabled: effectsEnabled)
     guard enabled else { return }

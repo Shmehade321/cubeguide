@@ -2,7 +2,7 @@ name: CubeGuide verification
 on:
   pull_request:
   push:
-    branches: [main, 'codex/**']
+    branches: [main, 'codex/**', 'feat/**', 'claude/**']
   workflow_dispatch:
 # Jobs only read the repository; artifact upload uses the runtime token.
 permissions:
@@ -47,6 +47,8 @@ jobs:
           python3 -m unittest discover -s Tools/TableValidator -v
           python3 -m unittest discover -s Tools/Corpus -v
           python3 -m unittest discover -s Tools/ReferenceSolver -v
+      - name: Validate asset inventory
+        run: Scripts/validate-assets.sh
       - name: Package tests
         run: Scripts/test-package.sh
       - name: Storage crash qualification
@@ -97,6 +99,61 @@ jobs:
           PY
       - name: Run the app and UI test plan (host stages run in the package job)
         run: Scripts/test-pr.sh
+      - name: Capture Light and Dark review screenshots
+        run: |
+          set -euo pipefail
+          mkdir -p Artifacts/ui-screenshots/light Artifacts/ui-screenshots/dark
+          export_shots() {
+            local bundle=$1 out=$2
+            local raw="$out/_raw"
+            mkdir -p "$raw"
+            xcrun xcresulttool export attachments --path "$bundle" --output-path "$raw" --filter "*.png"
+            python3 - "$raw/manifest.json" "$raw" "$out" <<'PY'
+          import json, pathlib, re, shutil, sys
+          manifest, raw, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+          if not manifest.is_file():
+              raise SystemExit('Missing attachment manifest: ' + str(manifest))
+          count = 0
+          for test in json.loads(manifest.read_text()):
+              for att in test.get('attachments', []):
+                  src = raw / att['exportedFileName']
+                  if not src.is_file():
+                      continue
+                  name = att.get('suggestedHumanReadableName') or att['exportedFileName']
+                  base = re.sub(r'_[0-9A-Fa-f-]{36}\.png$', '.png', name)
+                  base = re.sub(r'[^A-Za-z0-9._-]+', '-', base)
+                  if not base.endswith('.png'):
+                      base += '.png'
+                  shutil.copy2(src, out / base)
+                  count += 1
+          if count == 0:
+              raise SystemExit('No screenshot attachments exported from ' + str(manifest))
+          print(f'Exported {count} screenshots to {out}')
+          PY
+            rm -rf "$raw"
+          }
+          xcrun simctl boot "$SIMULATOR_UDID" 2>/dev/null || true
+          xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+          for mode in light dark; do
+            xcrun simctl ui "$SIMULATOR_UDID" appearance "$mode"
+            xcodebuild test-without-building \
+              -project cubeguide.xcodeproj \
+              -scheme cubeguide \
+              -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+              -derivedDataPath DerivedData \
+              -only-testing:cubeguideUITests/ReviewShotsUITests \
+              -resultBundlePath "Artifacts/screenshots-$mode.xcresult" \
+              CODE_SIGNING_ALLOWED=NO
+            export_shots "Artifacts/screenshots-$mode.xcresult" "Artifacts/ui-screenshots/$mode"
+          done
+          xcrun simctl ui "$SIMULATOR_UDID" appearance light
+      - name: Upload Light and Dark UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-screenshots
+          path: Artifacts/ui-screenshots/
+          if-no-files-found: warn
       - name: Retain results on success or failure
         if: always()
         uses: actions/upload-artifact@v4

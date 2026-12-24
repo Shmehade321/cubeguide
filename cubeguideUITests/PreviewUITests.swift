@@ -9,8 +9,8 @@ final class PreviewUITests: XCTestCase {
     if app.buttons["editor.home"].waitForExistence(timeout: 2) { tap(app.buttons["editor.home"]) }
     tap(app.buttons["home.practice"])
     XCTAssertTrue(app.staticTexts["practice.banner"].waitForExistence(timeout: 5))
+    tap(app.buttons["brush.clear"])
     tap(app.buttons["cell.U.0.0"])
-    tap(app.sheets.buttons.matching(identifier: "sticker.clear").firstMatch)
     XCTAssertTrue(app.staticTexts["1 stickers left"].waitForExistence(timeout: 5))
     tap(app.buttons["editor.preview3D"])
     XCTAssertTrue(app.descendants(matching: .any)["preview.cube"].waitForExistence(timeout: 10))
@@ -21,7 +21,6 @@ final class PreviewUITests: XCTestCase {
     screenshot.name = "Editable example with one unknown sticker in 3D"
     screenshot.lifetime = .keepAlways
     add(screenshot)
-    app.swipeUp()
     tap(app.buttons["preview.left"])
     XCTAssertNotEqual(app.staticTexts["preview.pose"].label, initialPose)
     tap(app.buttons["preview.top"])
@@ -36,11 +35,21 @@ final class PreviewUITests: XCTestCase {
 
   @MainActor
   private func tap(_ element: XCUIElement) {
-    let ready = NSPredicate(format: "exists == true AND hittable == true AND enabled == true")
+    let ready = NSPredicate(format: "exists == true AND enabled == true")
     let result = XCTWaiter.wait(
       for: [XCTNSPredicateExpectation(predicate: ready, object: element)], timeout: uiReadinessTimeout)
-    if result != .completed { attachUnavailableControl(XCUIApplication()) }
-    XCTAssertEqual(result, .completed, "Control must exist, be hittable and enabled: \(element)")
+    let app = XCUIApplication()
+    if result == .completed {
+      let scroll = app.scrollViews.firstMatch
+      for _ in 0..<4 {
+        if element.isHittable || !scroll.exists { break }
+        if element.frame.midY < scroll.frame.midY { scroll.swipeDown() }
+        else { scroll.swipeUp() }
+      }
+    }
+    if result != .completed || !element.isHittable { attachUnavailableControl(app) }
+    XCTAssertEqual(result, .completed, "Control must exist and be enabled: \(element)")
+    XCTAssertTrue(element.isHittable, "Control must be reachable: \(element)")
     element.tap()
   }
 }
