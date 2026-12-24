@@ -140,10 +140,10 @@ class QualificationTests(unittest.TestCase):
             qualification.required_requirements('release'), {f'R{i:02}' for i in range(1, 21)})
 
     def test_release_requirement_kinds_match_specification(self):
-        self.assertIn('lifecycle-report', qualification.RELEASE_KINDS['R09'])
+        self.assertEqual(qualification.RELEASE_KINDS['R09'], {'mutation-report'})
         self.assertIn('test-summary', qualification.RELEASE_KINDS['R14'])
         self.assertEqual(qualification.RELEASE_KINDS['R15'], {'visual-report'})
-        self.assertEqual(qualification.RELEASE_KINDS['R18'], {'privacy-report'})
+        self.assertEqual(qualification.RELEASE_KINDS['R18'], {'lifecycle-report'})
 
 
 if __name__ == '__main__':

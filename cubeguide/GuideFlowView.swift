@@ -607,12 +607,14 @@ struct GuideSceneSurface: UIViewRepresentable {
   var orbitResetToken: Int = 0
   var onOrbitChanged: ((Bool) -> Void)? = nil
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   @MainActor
   final class Coordinator {
     weak var model: CubeSceneModel?
     var orbitController: CubeOrbitController?
     var lastResetToken: Int = 0
+    var reduceMotion: Bool = false
   }
 
   func makeCoordinator() -> Coordinator { Coordinator() }
@@ -624,18 +626,21 @@ struct GuideSceneSurface: UIViewRepresentable {
     context.coordinator.model = model
     context.coordinator.orbitController = orbit
     context.coordinator.lastResetToken = orbitResetToken
-    model.onBeginPreview = { [weak orbit] in
-      orbit?.reset(animated: true)
+    context.coordinator.reduceMotion = reduceMotion
+    let coordinator = context.coordinator
+    model.onBeginPreview = { [weak orbit, weak coordinator] in
+      orbit?.reset(animated: !(coordinator?.reduceMotion ?? false))
     }
     return view
   }
 
   func updateUIView(_ view: SCNView, context: Context) {
     model.setColorLabels(showColorLabels)
+    context.coordinator.reduceMotion = reduceMotion
     context.coordinator.orbitController?.onOrbitChanged = onOrbitChanged
     if context.coordinator.lastResetToken != orbitResetToken {
       context.coordinator.lastResetToken = orbitResetToken
-      context.coordinator.orbitController?.reset(animated: true, notify: false)
+      context.coordinator.orbitController?.reset(animated: !reduceMotion, notify: false)
     }
     let background = UIColor.sceneCanvas(for: colorScheme)
     view.backgroundColor = background
@@ -643,6 +648,8 @@ struct GuideSceneSurface: UIViewRepresentable {
   }
 
   static func dismantleUIView(_ view: SCNView, coordinator: Coordinator) {
+    view.isPlaying = false
+    view.delegate = nil
     view.gestureRecognizers?.forEach { view.removeGestureRecognizer($0) }
     coordinator.orbitController?.onOrbitChanged = nil
     coordinator.orbitController = nil

@@ -523,7 +523,9 @@ enum CameraImageProcessor {
     return try Result(
       image: image,
       face: ScanFace(slot: slot, measurements: measurements, metadata: metadata),
-      quality: CameraQuality.assess(cropped.rgb, width: cropped.width, height: cropped.height))
+      quality: CameraQuality.assess(
+        cropped.rgb, width: cropped.width, height: cropped.height,
+        adjacentChange: cropped.adjacentChange))
   }
 }
 
@@ -547,39 +549,53 @@ enum CameraQuality {
 
   nonisolated static func croppedGrid(
     rgb: [UInt8], width: Int, height: Int, corners: [ImagePoint]
-  ) -> (rgb: [UInt8], width: Int, height: Int) {
+  ) -> (rgb: [UInt8], width: Int, height: Int, adjacentChange: Double?) {
     guard width > 0, height > 0, rgb.count == width * height * 3, corners.count == 4 else {
-      return (rgb, width, height)
+      return (rgb, width, height, nil)
     }
     let minX = max(0, Int(floor((corners.map(\.x).min() ?? 0) * Double(width))))
     let maxX = min(width - 1, Int(ceil((corners.map(\.x).max() ?? 1) * Double(width))) - 1)
     let minY = max(0, Int(floor((corners.map(\.y).min() ?? 0) * Double(height))))
     let maxY = min(height - 1, Int(ceil((corners.map(\.y).max() ?? 1) * Double(height))) - 1)
-    guard maxX > minX, maxY > minY else { return (rgb, width, height) }
-    // Sample consecutive pixel pairs per strided row so 1-pixel sharpness is preserved without
-    // scanning millions of pixels or measuring across row wraps.
+    guard maxX > minX, maxY > minY else { return (rgb, width, height, nil) }
+    // Sample strided positions for exposure/glare and measure 1-pixel sharpness between
+    // adjacent source-pixel pairs (x, x + 1) so downsampling cannot mask soft focus.
     let step = max(1, min(maxX - minX, maxY - minY) / 120)
     let xs = Array(stride(from: minX, through: maxX, by: step))
     let ys = Array(stride(from: minY, through: maxY, by: step))
     var cropped: [UInt8] = []
     cropped.reserveCapacity(ys.count * xs.count * 3)
+    var pairDiffSum = 0.0
+    var pairCount = 0
     for y in ys {
       let rowOffset = y * width * 3
       for x in xs {
         let idx = rowOffset + x * 3
-        cropped.append(rgb[idx])
-        cropped.append(rgb[idx + 1])
-        cropped.append(rgb[idx + 2])
+        let r = rgb[idx], g = rgb[idx + 1], b = rgb[idx + 2]
+        cropped.append(r)
+        cropped.append(g)
+        cropped.append(b)
+        if x + 1 <= maxX {
+          let nextIdx = idx + 3
+          let l0 = (0.2126 * Double(r) + 0.7152 * Double(g) + 0.0722 * Double(b)) / 255
+          let l1 = (0.2126 * Double(rgb[nextIdx]) + 0.7152 * Double(rgb[nextIdx + 1])
+            + 0.0722 * Double(rgb[nextIdx + 2])) / 255
+          pairDiffSum += abs(l0 - l1)
+          pairCount += 1
+        }
       }
     }
-    return cropped.count >= 6 ? (cropped, xs.count, ys.count) : (rgb, width, height)
+    guard cropped.count >= 6 else { return (rgb, width, height, nil) }
+    let adjacent = pairCount > 0 ? pairDiffSum / Double(pairCount) : nil
+    return (cropped, xs.count, ys.count, adjacent)
   }
 
   /// Advisory thresholds only. They never accept or reject a face; corpus qualification must
   /// calibrate any future blocking policy.
-  nonisolated static func assess(_ rgb: [UInt8], width: Int? = nil, height: Int? = nil)
-    -> CameraQualityAssessment
-  {
+  nonisolated static func assess(
+    _ rgb: [UInt8], width: Int? = nil, height: Int? = nil,
+    adjacentChange precomputedAdjacent: Double? = nil
+  ) -> CameraQualityAssessment {
     guard rgb.count >= 6, rgb.count.isMultiple(of: 3) else {
       return CameraQualityAssessment(hints: ["Retake the picture; the image could not be checked."])
     }
@@ -596,7 +612,9 @@ enum CameraQuality {
     let mean = luminances.reduce(0, +) / Double(luminances.count)
     let deviation = sqrt(luminances.reduce(0) { $0 + pow($1 - mean, 2) } / Double(luminances.count))
     let adjacentChange: Double
-    if let w = width, let h = height, w > 1, h > 0, w * h == luminances.count {
+    if let precomputedAdjacent {
+      adjacentChange = precomputedAdjacent
+    } else if let w = width, let h = height, w > 1, h > 0, w * h == luminances.count {
       var sum = 0.0
       var count = 0
       for y in 0..<h {

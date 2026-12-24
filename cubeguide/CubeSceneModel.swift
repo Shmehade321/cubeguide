@@ -22,7 +22,9 @@ final class CubeSceneModel {
   /// Optional callback invoked when a new preview starts so interactive orbit views can snap back.
   var onBeginPreview: (@MainActor () -> Void)?
 
-  private static let bodyGeometry: SCNBox = {
+  /// Instance-scoped SceneKit geometry/materials prevent cross-SCNView Metal resource sharing
+  /// crashes during rapid scene teardown/creation while still deduplicating within each cube.
+  private let bodyGeometry: SCNBox = {
     let box = SCNBox(width: 0.93, height: 0.93, length: 0.93, chamferRadius: 0.085)
     let material = SCNMaterial()
     material.lightingModel = .physicallyBased
@@ -33,15 +35,16 @@ final class CubeSceneModel {
     return box
   }()
 
-  private static var stickerMaterials: [String: SCNMaterial] = [:]
-  private static var labelMaterials: [String: SCNMaterial] = [:]
+  private let overlay = CubeInstructionOverlay()
+  private var stickerMaterials: [String: SCNMaterial] = [:]
+  private var labelMaterials: [String: SCNMaterial] = [:]
   private static var labelTextures: [String: UIImage] = [:]
 
   init(draft: ManualDraft, pose: CubeOrientation = .identity, showColorLabels: Bool = true) {
     root.name = "cube"
     pivot.name = "pivot"
     for point in CubeGeometry.cubies {
-      let body = SCNNode(geometry: Self.bodyGeometry)
+      let body = SCNNode(geometry: bodyGeometry)
       body.name = "cubie.\(point.x).\(point.y).\(point.z)"
       bodies[point] = body
       root.addChildNode(body)
@@ -95,7 +98,7 @@ final class CubeSceneModel {
       let right = simd_cross(top, normal)
       sticker.simdOrientation = simd_quatf(simd_float3x3(columns: (right, top, normal)))
       sticker.simdPosition = normal * 0.48
-      sticker.geometry?.materials = [Self.stickerMaterial(for: colors[source.index])]
+      sticker.geometry?.materials = [stickerMaterial(for: colors[source.index])]
     }
     setColorLabels(showColorLabels)
   }
@@ -178,7 +181,7 @@ final class CubeSceneModel {
       if case .turn(let move) = action.operation { selected = point.isOnLayer(move.face) }
       else { selected = true }
       guard selected else { continue }
-      let highlight = highlights[point] ?? CubeInstructionOverlay.highlight()
+      let highlight = highlights[point] ?? overlay.highlight()
       highlights[point] = highlight
       body.addChildNode(highlight)
     }
@@ -188,14 +191,14 @@ final class CubeSceneModel {
     for child in sticker.childNodes { child.removeFromParentNode() }
     guard let text else { return }
     let plane = SCNPlane(width: 0.54, height: 0.54)
-    plane.materials = [Self.labelMaterial(for: text, light: light)]
+    plane.materials = [labelMaterial(for: text, light: light)]
     let label = SCNNode(geometry: plane)
     label.name = "label.\(text)"
     label.simdPosition = SIMD3(0, 0, 0.016)
     sticker.addChildNode(label)
   }
 
-  private static func stickerMaterial(for color: CubeColor?) -> SCNMaterial {
+  private func stickerMaterial(for color: CubeColor?) -> SCNMaterial {
     let key = color?.rawValue ?? "unknown"
     if let cached = stickerMaterials[key] { return cached }
     let tint = color.map { UIColor($0.swatch) } ?? UIColor(white: 0.30, alpha: 1)
@@ -208,7 +211,7 @@ final class CubeSceneModel {
     return material
   }
 
-  private static func labelMaterial(for text: String, light: Bool) -> SCNMaterial {
+  private func labelMaterial(for text: String, light: Bool) -> SCNMaterial {
     let key = "\(text)-\(light ? "L" : "D")"
     if let cached = labelMaterials[key] { return cached }
     let material = SCNMaterial()

@@ -273,3 +273,32 @@ func cameraCaptureIgnoresStaleTorchCompletions() async throws {
   #expect(!capture.isTorchOn)
 }
 
+@Test("Camera quality croppedGrid preserves 1-pixel sharpness on high-resolution smooth ramps")
+func cameraQualitySmoothRampDetectsSoftness() throws {
+  let width = 1200
+  let height = 1200
+  var rgb = [UInt8](repeating: 0, count: width * height * 3)
+  for y in 0..<height {
+    let rowBase = y * width * 3
+    for x in 0..<width {
+      let v = UInt8((220 * x) / (width - 1))
+      let idx = rowBase + x * 3
+      rgb[idx] = v
+      rgb[idx + 1] = v
+      rgb[idx + 2] = v
+    }
+  }
+  let corners = try [
+    ImagePoint(x: 0.1, y: 0.1), ImagePoint(x: 0.9, y: 0.1),
+    ImagePoint(x: 0.9, y: 0.9), ImagePoint(x: 0.1, y: 0.9),
+  ]
+  let cropped = CameraQuality.croppedGrid(rgb: rgb, width: width, height: height, corners: corners)
+  let adjacent = try #require(cropped.adjacentChange)
+  #expect(adjacent < 0.004)
+  let assessment = CameraQuality.assess(
+    cropped.rgb, width: cropped.width, height: cropped.height,
+    adjacentChange: cropped.adjacentChange)
+  #expect(assessment.hints.contains { $0.contains("soft") || $0.contains("Steady") })
+}
+
+

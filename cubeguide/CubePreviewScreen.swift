@@ -204,6 +204,7 @@ struct CubeSceneView: UIViewRepresentable {
   var orbitResetToken: Int = 0
   var onOrbitChanged: ((Bool) -> Void)? = nil
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   @MainActor
   final class Coordinator {
@@ -327,7 +328,7 @@ struct CubeSceneView: UIViewRepresentable {
     context.coordinator.orbitController?.onOrbitChanged = onOrbitChanged
     if context.coordinator.lastResetToken != orbitResetToken {
       context.coordinator.lastResetToken = orbitResetToken
-      context.coordinator.orbitController?.reset(animated: true, notify: false)
+      context.coordinator.orbitController?.reset(animated: !reduceMotion, notify: false)
     }
     let background = UIColor.sceneCanvas(for: colorScheme)
     view.backgroundColor = background
@@ -335,6 +336,8 @@ struct CubeSceneView: UIViewRepresentable {
   }
 
   static func dismantleUIView(_ view: SCNView, coordinator: Coordinator) {
+    view.isPlaying = false
+    view.delegate = nil
     view.gestureRecognizers?.forEach { view.removeGestureRecognizer($0) }
     coordinator.orbitController?.onOrbitChanged = nil
     coordinator.orbitController = nil

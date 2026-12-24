@@ -2,38 +2,36 @@ import SceneKit
 import UIKit
 
 /// Presentation geometry only. Highlight rails follow the selected cubies in SceneKit.
+/// Kept instance-scoped per `CubeSceneModel` so `SCNGeometry` and `SCNMaterial` are never
+/// shared across independent `SCNScene` / `SCNView` Metal contexts.
 @MainActor
-enum CubeInstructionOverlay {
+final class CubeInstructionOverlay {
   private static let accentColor = UIColor(red: 0.39, green: 0.40, blue: 0.95, alpha: 1)
   private static let emissionColor = UIColor(red: 0.39, green: 0.40, blue: 0.95, alpha: 0.45)
 
-  private static let railMaterial: SCNMaterial = {
-    let material = SCNMaterial()
-    material.lightingModel = .constant
-    material.diffuse.contents = accentColor
-    material.emission.contents = emissionColor
-    return material
-  }()
+  private let xRail: SCNBox
+  private let yRail: SCNBox
+  private let zRail: SCNBox
 
-  private static let xRail: SCNBox = {
-    let box = SCNBox(width: 0.98, height: 0.032, length: 0.032, chamferRadius: 0.008)
-    box.materials = [railMaterial]
-    return box
-  }()
+  init() {
+    let railMaterial = SCNMaterial()
+    railMaterial.lightingModel = .constant
+    railMaterial.diffuse.contents = Self.accentColor
+    railMaterial.emission.contents = Self.emissionColor
 
-  private static let yRail: SCNBox = {
-    let box = SCNBox(width: 0.032, height: 0.98, length: 0.032, chamferRadius: 0.008)
-    box.materials = [railMaterial]
-    return box
-  }()
+    let x = SCNBox(width: 0.98, height: 0.032, length: 0.032, chamferRadius: 0.008)
+    x.materials = [railMaterial]
+    let y = SCNBox(width: 0.032, height: 0.98, length: 0.032, chamferRadius: 0.008)
+    y.materials = [railMaterial]
+    let z = SCNBox(width: 0.032, height: 0.032, length: 0.98, chamferRadius: 0.008)
+    z.materials = [railMaterial]
 
-  private static let zRail: SCNBox = {
-    let box = SCNBox(width: 0.032, height: 0.032, length: 0.98, chamferRadius: 0.008)
-    box.materials = [railMaterial]
-    return box
-  }()
+    self.xRail = x
+    self.yRail = y
+    self.zRail = z
+  }
 
-  static func highlight() -> SCNNode {
+  func highlight() -> SCNNode {
     let result = SCNNode()
     result.name = "instruction.highlight"
     let edge: Float = 0.49
