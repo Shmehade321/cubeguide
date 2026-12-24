@@ -96,18 +96,18 @@ func scanDraftConfirmAll() throws {
   var draft = ScanDraft(revision: 1)
   let palette = CenterPalette.standardWestern
   let samples = [
-    LabColor(lightness: 95, a: 0, b: 0),
-    LabColor(lightness: 50, a: 72, b: 50),
-    LabColor(lightness: 52, a: -55, b: 36),
-    LabColor(lightness: 88, a: -4, b: 82),
-    LabColor(lightness: 65, a: 45, b: 68),
-    LabColor(lightness: 38, a: 18, b: -68),
+    try LabColor(lightness: 95, a: 0, b: 0),
+    try LabColor(lightness: 50, a: 72, b: 50),
+    try LabColor(lightness: 52, a: -55, b: 36),
+    try LabColor(lightness: 88, a: -4, b: 82),
+    try LabColor(lightness: 65, a: 45, b: 68),
+    try LabColor(lightness: 38, a: 18, b: -68),
   ]
+  let display = try DisplaySRGB(red: 0.5, green: 0.5, blue: 0.5)
   for slot in ScanDraft.captureOrder {
     let idx = Int(slot.rawValue)
     let measurement = try ColorMeasurement(
-      median: samples[idx], spread: 2.0,
-      display: DisplaySRGB(red: 0.5, green: 0.5, blue: 0.5), sampleCount: 1600)
+      median: samples[idx], display: display, spread: 2.0, sampleCount: 1600)
     let tops: [Face] = [.back, .up, .up, .front, .up, .up]
     let pose = try CubeOrientation(front: slot, top: tops[idx])
     let meta = try CaptureMetadata(

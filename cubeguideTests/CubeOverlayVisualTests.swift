@@ -2,6 +2,7 @@ import CubeCore
 import CubeScan
 @testable import CubeSession
 import SceneKit
+import SwiftUI
 import UIKit
 import XCTest
 @testable import cubeguide
