@@ -207,6 +207,25 @@ private final class TorchTestWorker: CameraSessionControlling, @unchecked Sendab
 }
 
 @MainActor
+private func waitUntil(
+  timeout: Duration = .milliseconds(500),
+  _ condition: @MainActor () -> Bool
+) async {
+  let deadline = ContinuousClock.now.advanced(by: timeout)
+  while !condition() && ContinuousClock.now < deadline {
+    try? await Task.sleep(for: .milliseconds(5))
+  }
+}
+
+@MainActor
+private func drainMainActor() async {
+  // Enqueue two sequential MainActor hops so previously spawned unstructured
+  // `Task { @MainActor in ... }` closures have completed before assertions run.
+  await Task { @MainActor in }.value
+  await Task { @MainActor in }.value
+}
+
+@MainActor
 @Test("CameraCapture ignores stale torch completions after stop or interruption and honors current actual state")
 func cameraCaptureIgnoresStaleTorchCompletions() async throws {
   let worker = TorchTestWorker()
@@ -218,7 +237,7 @@ func cameraCaptureIgnoresStaleTorchCompletions() async throws {
   #expect(first.enabled)
   capture.stop()
   first.completion(true)
-  try await Task.sleep(for: .milliseconds(30))
+  await drainMainActor()
   #expect(!capture.isTorchOn)
 
   // Current completion reporting hardware lock failure keeps isTorchOn false.
@@ -226,22 +245,22 @@ func cameraCaptureIgnoresStaleTorchCompletions() async throws {
   let failedLock = try #require(worker.popNext())
   #expect(failedLock.enabled)
   failedLock.completion(false)
-  try await Task.sleep(for: .milliseconds(30))
+  await drainMainActor()
   #expect(!capture.isTorchOn)
 
   // Current completion succeeding updates isTorchOn to true.
   capture.toggleTorch()
   let succeeded = try #require(worker.popNext())
   succeeded.completion(true)
-  try await Task.sleep(for: .milliseconds(30))
+  await waitUntil { capture.isTorchOn }
   #expect(capture.isTorchOn)
 
-  // Turn off cleanly, then toggle on and interrupt before the completion arrives.
+  // Turn off cleanly, then toggle on and synchronously interrupt before the completion arrives.
   capture.toggleTorch()
   let turnOff = try #require(worker.popNext())
   #expect(!turnOff.enabled)
   turnOff.completion(false)
-  try await Task.sleep(for: .milliseconds(30))
+  await waitUntil { !capture.isTorchOn }
   #expect(!capture.isTorchOn)
 
   capture.toggleTorch()
@@ -249,9 +268,8 @@ func cameraCaptureIgnoresStaleTorchCompletions() async throws {
   #expect(staleAfterInterrupt.enabled)
   NotificationCenter.default.post(
     name: AVCaptureSession.wasInterruptedNotification, object: worker.session)
-  try await Task.sleep(for: .milliseconds(30))
   staleAfterInterrupt.completion(true)
-  try await Task.sleep(for: .milliseconds(30))
+  await drainMainActor()
   #expect(!capture.isTorchOn)
 }
 

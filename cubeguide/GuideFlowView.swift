@@ -93,6 +93,7 @@ struct GuideFlowView: View {
       if phase != .guide {
         reviewingStepIndex = nil
         reviewAfter = false
+        isOrbited = false
       }
       if phase == .guide { triggerAutoPlayIfEligible() }
     }
@@ -100,6 +101,7 @@ struct GuideFlowView: View {
       presentation.refreshLabels(differentiateWithoutColor: value)
     }
     .onChange(of: reduceMotion) { _, value in
+      isOrbited = false
       presentation.setReduceMotion(value || CubeRendererPolicy.requiresStaticRenderer())
     }
     .onDisappear { presentation.stop() }
@@ -306,11 +308,13 @@ struct GuideFlowView: View {
         }
       }
 
-      Text(reviewAfter ? "Expected after this step" : "Before this step")
-        .font(.caption.weight(.medium))
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityIdentifier("guide.previewState")
+      if !presentation.reduceMotion {
+        Text(reviewAfter ? "Expected after this step" : "Before this step")
+          .font(.caption.weight(.medium))
+          .foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .accessibilityIdentifier("guide.previewState")
+      }
 
       if let palette = controller.palette {
         if presentation.reduceMotion {
@@ -631,7 +635,7 @@ struct GuideSceneSurface: UIViewRepresentable {
     context.coordinator.orbitController?.onOrbitChanged = onOrbitChanged
     if context.coordinator.lastResetToken != orbitResetToken {
       context.coordinator.lastResetToken = orbitResetToken
-      context.coordinator.orbitController?.reset(animated: true)
+      context.coordinator.orbitController?.reset(animated: true, notify: false)
     }
     let background = UIColor.sceneCanvas(for: colorScheme)
     view.backgroundColor = background

@@ -163,18 +163,18 @@ final class CubeOrbitController: NSObject, UIGestureRecognizerDelegate {
     }
   }
 
-  func reset(animated: Bool) {
+  func reset(animated: Bool, notify: Bool = true) {
     startYaw = 0
     startPitch = 0
     panGesture?.setTranslation(.zero, in: panGesture?.view)
     guard abs(yaw) > 0.001 || abs(pitch) > 0.001 else {
-      onOrbitChanged?(false)
+      if notify { onOrbitChanged?(false) }
       return
     }
     yaw = 0
     pitch = 0
     applyOrientation(animated: animated)
-    onOrbitChanged?(false)
+    if notify { onOrbitChanged?(false) }
   }
 
   private func applyOrientation(animated: Bool) {
@@ -327,7 +327,7 @@ struct CubeSceneView: UIViewRepresentable {
     context.coordinator.orbitController?.onOrbitChanged = onOrbitChanged
     if context.coordinator.lastResetToken != orbitResetToken {
       context.coordinator.lastResetToken = orbitResetToken
-      context.coordinator.orbitController?.reset(animated: true)
+      context.coordinator.orbitController?.reset(animated: true, notify: false)
     }
     let background = UIColor.sceneCanvas(for: colorScheme)
     view.backgroundColor = background

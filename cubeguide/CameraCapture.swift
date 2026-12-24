@@ -38,13 +38,13 @@ final class CameraCapture: NSObject, ScanCamera {
         forName: AVCaptureSession.wasInterruptedNotification, object: sessionWorker.session,
         queue: .main
       ) { [weak self] _ in
-        Task { @MainActor in self?.sessionInterrupted() }
+        MainActor.assumeIsolated { self?.sessionInterrupted() }
       },
       center.addObserver(
         forName: AVCaptureSession.runtimeErrorNotification, object: sessionWorker.session,
         queue: .main
       ) { [weak self] _ in
-        Task { @MainActor in self?.sessionInterrupted() }
+        MainActor.assumeIsolated { self?.sessionInterrupted() }
       },
     ]
   }

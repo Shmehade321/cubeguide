@@ -60,7 +60,7 @@ extension Color {
     uiColor: UIColor { traits in
       traits.userInterfaceStyle == .dark
         ? UIColor(red: 0.984, green: 0.749, blue: 0.141, alpha: 1)
-        : UIColor(red: 0.706, green: 0.325, blue: 0.035, alpha: 1)
+        : UIColor(red: 0.573, green: 0.251, blue: 0.055, alpha: 1)
     })
 
   /// High-contrast foreground ink for text/icons placed directly on top of `appWarning`.
@@ -138,6 +138,7 @@ struct CTAButton: View {
   let role: ButtonRole?
   let action: () -> Void
   @Environment(\.dynamicTypeSize) private var textSize
+  @Environment(\.isEnabled) private var isEnabled
 
   init(
     _ title: String, symbol: String? = nil, identifier: String? = nil,
@@ -181,7 +182,7 @@ struct CTAButton: View {
 
   private var button: some View {
     Button(role: role, action: action) {
-      if kind == .primary && role != .destructive {
+      if kind == .primary && role != .destructive && isEnabled {
         buttonLabel.foregroundStyle(Color.appAccentInk)
       } else {
         buttonLabel
