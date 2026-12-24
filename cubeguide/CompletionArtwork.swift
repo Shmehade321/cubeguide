@@ -98,7 +98,8 @@ private struct CompletionSceneView: UIViewRepresentable {
 
   func makeUIView(context: Context) -> SCNView {
     let (view, orbit) = CubeSceneView.makeInteractiveView(
-      model: context.coordinator.model, interactive: true, colorScheme: colorScheme)
+      model: context.coordinator.model, interactive: true,
+      allowsVerticalOrbitStart: false, colorScheme: colorScheme)
     context.coordinator.orbitController = orbit
     return view
   }

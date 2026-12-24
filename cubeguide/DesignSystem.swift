@@ -128,6 +128,7 @@ struct CTAButton: View {
   let kind: Kind
   let role: ButtonRole?
   let action: () -> Void
+  @Environment(\.dynamicTypeSize) private var textSize
 
   init(
     _ title: String, symbol: String? = nil, identifier: String? = nil,
@@ -162,7 +163,10 @@ struct CTAButton: View {
             .fontWeight(.semibold)
             .accessibilityHidden(true)
         }
-        Text(title).fontWeight(.semibold)
+        Text(title)
+          .fontWeight(.semibold)
+          .lineLimit(textSize.isAccessibilitySize ? nil : 1)
+          .minimumScaleFactor(textSize.isAccessibilitySize ? 1.0 : 0.85)
       }
       .frame(maxWidth: .infinity, minHeight: 50)
     }
@@ -250,7 +254,8 @@ struct ScreenScaffold<Content: View>: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, 16)
-      .padding(.vertical, 12)
+      .padding(.top, 12)
+      .padding(.bottom, 28)
     }
     .background(Color.appCanvas.ignoresSafeArea())
   }

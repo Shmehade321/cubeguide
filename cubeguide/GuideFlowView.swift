@@ -407,7 +407,8 @@ struct GuideSceneSurface: UIViewRepresentable {
 
   func makeUIView(context: Context) -> SCNView {
     let (view, orbit) = CubeSceneView.makeInteractiveView(
-      model: model, interactive: true, colorScheme: colorScheme, onOrbitChanged: onOrbitChanged)
+      model: model, interactive: true, allowsVerticalOrbitStart: false,
+      colorScheme: colorScheme, onOrbitChanged: onOrbitChanged)
     context.coordinator.model = model
     context.coordinator.orbitController = orbit
     context.coordinator.lastResetToken = orbitResetToken

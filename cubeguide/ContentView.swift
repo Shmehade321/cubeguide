@@ -547,7 +547,7 @@ struct ContentView: View {
 
       CubeSceneView(
         draft: preview.draft, pose: preview.pose,
-        showColorLabels: false, interactive: true
+        showColorLabels: false, interactive: true, allowsVerticalOrbitStart: false
       )
       .frame(height: 168)
       .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))

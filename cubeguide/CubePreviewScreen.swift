@@ -77,12 +77,15 @@ struct CubePreviewScreen: View {
               turn("Show bottom", symbol: "arrow.up.circle", operation: .bottomToward, id: "preview.bottom")
             }
           }
-          Button("Reset view") {
+          Button {
             pose = .identity
             isOrbited = false
             orbitResetToken &+= 1
+          } label: {
+            Text("Reset view")
+              .font(.subheadline.weight(.semibold))
+              .frame(maxWidth: .infinity, minHeight: 44)
           }
-          .frame(maxWidth: .infinity, minHeight: 44)
           .buttonStyle(.bordered)
           .disabled(!canReset)
           .accessibilityIdentifier("preview.reset")
@@ -118,8 +121,9 @@ struct CubePreviewScreen: View {
 /// Interactive drag-to-orbit gesture handler operating solely on a parent orbit node
 /// so underlying CubeSceneModel body/sticker transforms stay mathematically invariant.
 @MainActor
-final class CubeOrbitController: NSObject {
+final class CubeOrbitController: NSObject, UIGestureRecognizerDelegate {
   let orbitNode: SCNNode
+  let allowsVerticalOrbitStart: Bool
   private var yaw: Float = 0
   private var pitch: Float = 0
   private var startYaw: Float = 0
@@ -127,9 +131,20 @@ final class CubeOrbitController: NSObject {
   weak var panGesture: UIPanGestureRecognizer?
   var onOrbitChanged: ((Bool) -> Void)?
 
-  init(orbitNode: SCNNode) {
+  init(orbitNode: SCNNode, allowsVerticalOrbitStart: Bool = true) {
     self.orbitNode = orbitNode
+    self.allowsVerticalOrbitStart = allowsVerticalOrbitStart
     super.init()
+  }
+
+  func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    guard !allowsVerticalOrbitStart, let pan = gestureRecognizer as? UIPanGestureRecognizer else {
+      return true
+    }
+    let velocity = pan.velocity(in: pan.view)
+    // Inside scrollable screens, let predominantly vertical swipes scroll the ScrollView cleanly
+    // while horizontal or diagonal drags initiate free 3D orbit (both yaw and pitch).
+    return abs(velocity.x) >= abs(velocity.y)
   }
 
   @objc func handlePan(_ gesture: UIPanGestureRecognizer) {
@@ -185,6 +200,7 @@ struct CubeSceneView: UIViewRepresentable {
   let pose: CubeOrientation
   let showColorLabels: Bool
   var interactive: Bool = true
+  var allowsVerticalOrbitStart: Bool = true
   var orbitResetToken: Int = 0
   var onOrbitChanged: ((Bool) -> Void)? = nil
   @Environment(\.colorScheme) private var colorScheme
@@ -204,6 +220,7 @@ struct CubeSceneView: UIViewRepresentable {
   func makeUIView(context: Context) -> SCNView {
     let (view, orbit) = Self.makeInteractiveView(
       model: context.coordinator.model, interactive: interactive,
+      allowsVerticalOrbitStart: allowsVerticalOrbitStart,
       colorScheme: colorScheme, onOrbitChanged: onOrbitChanged)
     context.coordinator.orbitController = orbit
     context.coordinator.lastResetToken = orbitResetToken
@@ -215,7 +232,8 @@ struct CubeSceneView: UIViewRepresentable {
   }
 
   static func makeInteractiveView(
-    model: CubeSceneModel, interactive: Bool, colorScheme: ColorScheme = .light,
+    model: CubeSceneModel, interactive: Bool, allowsVerticalOrbitStart: Bool = true,
+    colorScheme: ColorScheme = .light,
     onOrbitChanged: ((Bool) -> Void)? = nil
   ) -> (SCNView, CubeOrbitController) {
     let view = SCNView(frame: .zero)
@@ -291,11 +309,13 @@ struct CubeSceneView: UIViewRepresentable {
 
     view.scene = scene
 
-    let orbit = CubeOrbitController(orbitNode: orbitNode)
+    let orbit = CubeOrbitController(
+      orbitNode: orbitNode, allowsVerticalOrbitStart: allowsVerticalOrbitStart)
     orbit.onOrbitChanged = onOrbitChanged
     if interactive {
       let pan = UIPanGestureRecognizer(target: orbit, action: #selector(CubeOrbitController.handlePan(_:)))
       pan.maximumNumberOfTouches = 1
+      pan.delegate = orbit
       orbit.panGesture = pan
       view.addGestureRecognizer(pan)
     }

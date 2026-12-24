@@ -211,7 +211,7 @@ final class GuideUITests: XCTestCase {
     let app = XCUIApplication()
     if result == .completed {
       let scroll = app.scrollViews.firstMatch
-      for _ in 0..<4 {
+      for _ in 0..<6 {
         if element.isHittable || !scroll.exists { break }
         if element.frame.midY < scroll.frame.midY { scroll.swipeDown() }
         else { scroll.swipeUp() }
