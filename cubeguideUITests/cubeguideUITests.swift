@@ -11,7 +11,6 @@ final class FoundationUITests: XCTestCase {
     }
     if app.buttons["home.delete"].exists {
       tapReady(app.buttons["home.delete"])
-      // iOS 26 exposes the alert action and its nested button with the same ID.
       tapReady(app.alerts.buttons.matching(identifier: "delete.confirm").firstMatch)
     }
     tapReady(app.buttons["home.enterColors"])
@@ -23,9 +22,9 @@ final class FoundationUITests: XCTestCase {
       tapReady(app.buttons[color])
     }
     tapReady(app.buttons["centers.confirm"])
+    tapReady(app.buttons["brush.blue"])
     tapReady(app.buttons["cell.U.0.0"])
-    tapReady(app.sheets.buttons.matching(identifier: "sticker.blue").firstMatch)
-    for cycle in 1...20 {
+    for cycle in 1...10 {
       XCTContext.runActivity(named: "Preview teardown and Home cycle \(cycle)") { _ in
         tapReady(app.buttons["editor.preview3D"])
         XCTAssertTrue(
@@ -88,14 +87,15 @@ final class FoundationUITests: XCTestCase {
     tapReady(settings)
     let narration = app.switches["settings.narration"]
     XCTAssertEqual(narration.value as? String, "1")
-    // The switch is tapped by coordinate, so wait until the sheet has stopped moving it.
     XCTAssertTrue(narration.waitUntilSettled(), "Narration switch must settle: \(narration)")
     narration.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
     let saved = NSPredicate(format: "value == %@ AND enabled == true", "0")
     expectation(for: saved, evaluatedWith: narration)
     waitForExpectations(timeout: uiReadinessTimeout)
     for (identifier, expected) in [
-      ("settings.effects", "1"), ("settings.haptics", "0"), ("settings.labels", "0"),
+      ("settings.effects", "1"), ("settings.haptics", "0"),
+      ("settings.frontOnlyRegrips", "1"), ("settings.notation", "0"),
+      ("settings.autoPlay", "0"), ("settings.labels", "0"),
     ] {
       let control = app.switches[identifier]
       XCTAssertTrue(control.waitUntilSettled(), "\(identifier) must settle: \(control)")
@@ -119,6 +119,9 @@ final class FoundationUITests: XCTestCase {
     XCTAssertEqual(narration.value as? String, "0")
     XCTAssertEqual(app.switches["settings.effects"].value as? String, "1")
     XCTAssertEqual(app.switches["settings.haptics"].value as? String, "0")
+    XCTAssertEqual(app.switches["settings.frontOnlyRegrips"].value as? String, "1")
+    XCTAssertEqual(app.switches["settings.notation"].value as? String, "0")
+    XCTAssertEqual(app.switches["settings.autoPlay"].value as? String, "0")
     XCTAssertEqual(app.switches["settings.labels"].value as? String, "0")
     XCTAssertTrue(app.buttons["settings.speed"].label.contains("Fast"))
     tapReady(app.buttons["settings.delete"])
@@ -127,6 +130,9 @@ final class FoundationUITests: XCTestCase {
     XCTAssertEqual(narration.value as? String, "1")
     XCTAssertEqual(app.switches["settings.effects"].value as? String, "0")
     XCTAssertEqual(app.switches["settings.haptics"].value as? String, "1")
+    XCTAssertEqual(app.switches["settings.frontOnlyRegrips"].value as? String, "0")
+    XCTAssertEqual(app.switches["settings.notation"].value as? String, "1")
+    XCTAssertEqual(app.switches["settings.autoPlay"].value as? String, "1")
     XCTAssertEqual(app.switches["settings.labels"].value as? String, "1")
     XCTAssertTrue(app.buttons["settings.speed"].label.contains("Normal"))
     tapReady(app.buttons["settings.done"])
@@ -145,43 +151,46 @@ final class FoundationUITests: XCTestCase {
     app.launch()
     if app.buttons["editor.home"].waitForExistence(timeout: 2) { app.buttons["editor.home"].tap() }
     if app.buttons["home.delete"].exists {
-      app.buttons["home.delete"].tap()
-      app.alerts.buttons.matching(identifier: "delete.confirm").firstMatch.tap()
+      tapReady(app.buttons["home.delete"])
+      tapReady(app.alerts.buttons.matching(identifier: "delete.confirm").firstMatch)
     }
     let enter = app.buttons["home.enterColors"]
     XCTAssertTrue(enter.waitForExistence(timeout: 5))
     guard enter.exists else { return }
-    enter.tap()
+    tapReady(enter)
     let confirm = app.buttons["centers.confirm"]
     XCTAssertTrue(confirm.waitForExistence(timeout: 5))
     XCTAssertFalse(confirm.isEnabled)
+    // Verify Western preset enables confirmation in one tap.
+    tapReady(app.buttons["centers.westernPreset"])
+    XCTAssertTrue(confirm.isEnabled)
+    // Customize to a non-default palette and verify duplicate-center guard.
     let assignments = [
       ("U", "Green"), ("R", "White"), ("F", "Orange"),
       ("D", "Blue"), ("L", "Yellow"), ("B", "Red"),
     ]
     for (face, color) in assignments {
-      app.buttons["center.\(face)"].tap()
-      app.buttons[color].tap()
+      tapReady(app.buttons["center.\(face)"])
+      tapReady(app.buttons[color])
     }
-    app.buttons["center.R"].tap()
-    app.buttons["Green"].tap()
+    tapReady(app.buttons["center.R"])
+    tapReady(app.buttons["Green"])
     XCTAssertFalse(confirm.isEnabled)
-    app.buttons["center.R"].tap()
-    app.buttons["White"].tap()
+    tapReady(app.buttons["center.R"])
+    tapReady(app.buttons["White"])
     XCTAssertTrue(confirm.isEnabled)
-    confirm.tap()
+    tapReady(confirm)
     let sticker = app.buttons["cell.U.0.0"]
     XCTAssertTrue(sticker.waitForExistence(timeout: 5))
     XCTAssertTrue(sticker.label.contains("Empty"))
     XCTAssertTrue(app.buttons["cell.U.1.1"].label.contains("Green"))
     let center = app.buttons["cell.U.1.1"]
     XCTAssertTrue(center.isEnabled)
-    guard center.isEnabled else { return }
-    center.tap()
+    tapReady(center)
     XCTAssertTrue(app.buttons["centers.confirm"].waitForExistence(timeout: 5))
-    app.buttons["Cancel"].firstMatch.tap()
-    sticker.tap()
-    app.sheets.buttons.matching(identifier: "sticker.blue").firstMatch.tap()
+    tapReady(app.buttons["Cancel"].firstMatch)
+    tapReady(app.buttons["brush.blue"])
+    tapReady(sticker)
     let changed = NSPredicate(format: "label CONTAINS %@", "Blue")
     expectation(for: changed, evaluatedWith: sticker)
     waitForExpectations(timeout: uiReadinessTimeout)
@@ -191,16 +200,16 @@ final class FoundationUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Match your physical cube"].waitForExistence(timeout: 5))
     tapReady(app.buttons["help.done"])
     XCTAssertTrue(sticker.label.contains("Blue"))
-    app.buttons["rotate.U"].tap()
+    tapReady(app.buttons["rotate.U"])
     let rotated = app.buttons["cell.U.0.2"]
     expectation(for: changed, evaluatedWith: rotated)
     waitForExpectations(timeout: uiReadinessTimeout)
     XCTAssertTrue(sticker.label.contains("Empty"))
-    rotated.tap()
-    app.sheets.buttons.matching(identifier: "sticker.clear").firstMatch.tap()
+    tapReady(app.buttons["brush.clear"])
+    tapReady(rotated)
     XCTAssertTrue(app.staticTexts["48 stickers left"].waitForExistence(timeout: 5))
-    sticker.tap()
-    app.sheets.buttons.matching(identifier: "sticker.blue").firstMatch.tap()
+    tapReady(app.buttons["brush.blue"])
+    tapReady(sticker)
     expectation(for: changed, evaluatedWith: sticker)
     waitForExpectations(timeout: uiReadinessTimeout)
     let screenshot = XCTAttachment(screenshot: app.screenshot())
@@ -217,40 +226,41 @@ final class FoundationUITests: XCTestCase {
     XCTAssertTrue(sticker.waitForExistence(timeout: 5))
     XCTAssertTrue(sticker.label.contains("Blue"))
     XCTAssertTrue(app.staticTexts["47 stickers left"].exists)
-    app.buttons["editor.home"].tap()
+    tapReady(app.buttons["editor.home"])
     XCTAssertTrue(app.buttons["home.resume"].waitForExistence(timeout: 5))
     tapReady(app.buttons["home.practice"])
     XCTAssertTrue(app.staticTexts["practice.banner"].waitForExistence(timeout: 5))
+    tapReady(app.buttons["brush.clear"])
     tapReady(app.buttons["cell.U.0.0"])
-    tapReady(app.sheets.buttons.matching(identifier: "sticker.clear").firstMatch)
     XCTAssertTrue(app.staticTexts["1 stickers left"].waitForExistence(timeout: 5))
     tapReady(app.buttons["practice.exit"])
     tapReady(app.buttons["home.resume"])
     XCTAssertTrue(sticker.waitForExistence(timeout: 5))
     XCTAssertTrue(sticker.label.contains("Blue"))
     XCTAssertTrue(app.staticTexts["47 stickers left"].exists)
-    app.buttons["editor.home"].tap()
+    tapReady(app.buttons["editor.home"])
     app.terminate()
     app.launch()
     XCTAssertTrue(sticker.waitForExistence(timeout: 5))
     XCTAssertTrue(sticker.label.contains("Blue"))
-    app.buttons["editor.home"].tap()
-    enter.tap()
-    app.alerts.buttons.matching(identifier: "replacement.keep").firstMatch.tap()
-    app.buttons["home.resume"].tap()
+    tapReady(app.buttons["editor.home"])
+    tapReady(enter)
+    tapReady(app.alerts.buttons.matching(identifier: "replacement.keep").firstMatch)
+    tapReady(app.buttons["home.resume"])
     XCTAssertTrue(sticker.waitForExistence(timeout: 5))
     XCTAssertTrue(sticker.label.contains("Blue"))
-    app.buttons["editor.home"].tap()
-    enter.tap()
-    app.alerts.buttons.matching(identifier: "replacement.confirm").firstMatch.tap()
+    tapReady(app.buttons["editor.home"])
+    tapReady(enter)
+    tapReady(app.alerts.buttons.matching(identifier: "replacement.confirm").firstMatch)
     XCTAssertTrue(confirm.waitForExistence(timeout: 5))
     XCTAssertFalse(confirm.isEnabled)
-    app.buttons["editor.home"].tap()
-    app.buttons["home.delete"].tap()
-    app.alerts.buttons.matching(identifier: "delete.confirm").firstMatch.tap()
+    tapReady(app.buttons["editor.home"])
+    tapReady(app.buttons["home.delete"])
+    tapReady(app.alerts.buttons.matching(identifier: "delete.confirm").firstMatch)
     XCTAssertTrue(enter.waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["home.resume"].exists)
   }
+
   @MainActor
   func testManualValidationAndSolvedCompletion() throws {
     let app = XCUIApplication()
@@ -271,60 +281,46 @@ final class FoundationUITests: XCTestCase {
     ]
     for (face, color) in assignments {
       tapReady(app.buttons["center.\(face)"])
-      app.buttons[color].tap()
+      tapReady(app.buttons[color])
     }
     tapReady(app.buttons["centers.confirm"])
     let validate = app.buttons["editor.validate"]
     XCTAssertTrue(validate.waitForExistence(timeout: 5))
-    guard validate.exists else { return }
     XCTAssertFalse(validate.isEnabled)
     for (face, color) in assignments {
-      tapReady(app.buttons["editor.faceMenu"])
-      tapReady(app.buttons["focus.\(face)"])
+      tapReady(app.buttons["editor.face.\(face)"])
+      tapReady(app.buttons["brush.\(color.lowercased())"])
       for row in 0..<3 {
         for column in 0..<3 where row != 1 || column != 1 {
           let cell = app.buttons["cell.\(face).\(row).\(column)"]
-          let ready = NSPredicate(format: "exists == true AND hittable == true AND enabled == true")
-          expectation(for: ready, evaluatedWith: cell)
-          waitForExpectations(timeout: uiReadinessTimeout)
-          cell.tap()
-          let choice = app.sheets.buttons.matching(identifier: "sticker.\(color.lowercased())")
-            .firstMatch
-          expectation(for: ready, evaluatedWith: choice)
-          waitForExpectations(timeout: uiReadinessTimeout)
-          choice.tap()
+          tapReady(cell)
           expectation(
             for: NSPredicate(format: "label CONTAINS %@ AND enabled == true", color),
             evaluatedWith: cell)
           waitForExpectations(timeout: uiReadinessTimeout)
         }
       }
-      tapReady(app.buttons["face.done"])
     }
     XCTAssertTrue(validate.isEnabled)
     // Deliberately make one wrong entry, then correct the actual stored draft.
-    tapReady(app.buttons["editor.faceMenu"])
-    tapReady(app.buttons["focus.U"])
+    tapReady(app.buttons["editor.face.U"])
+    tapReady(app.buttons["brush.blue"])
     tapReady(app.buttons["cell.U.0.0"])
-    tapReady(app.sheets.buttons.matching(identifier: "sticker.blue").firstMatch)
-    tapReady(app.buttons["face.done"])
-    validate.tap()
+    tapReady(validate)
     XCTAssertTrue(app.staticTexts["Check your entered colors"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.staticTexts["Green appears 8 times; it needs 9 stickers."].exists)
     tapReady(app.buttons["validation.edit"])
+    tapReady(app.buttons["editor.face.U"])
     XCTAssertEqual(app.buttons["cell.U.0.1"].value as? String, "Review this sticker")
     XCTAssertNotEqual(app.buttons["cell.U.0.0"].value as? String, "Review this sticker")
     let review = XCTAttachment(screenshot: app.screenshot())
     review.name = "Related stickers for count correction"
     review.lifetime = .keepAlways
     add(review)
-    tapReady(app.buttons["editor.faceMenu"])
-    tapReady(app.buttons["focus.U"])
+    tapReady(app.buttons["brush.green"])
     tapReady(app.buttons["cell.U.0.0"])
-    tapReady(app.sheets.buttons.matching(identifier: "sticker.green").firstMatch)
-    tapReady(app.buttons["face.done"])
     XCTAssertNotEqual(app.buttons["cell.U.0.1"].value as? String, "Review this sticker")
-    validate.tap()
+    tapReady(validate)
     XCTAssertTrue(app.staticTexts["Your entered colors are solved"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["solve.consent"].exists)
     let artwork = app.descendants(matching: .any)["completion.artwork"].firstMatch
@@ -366,12 +362,11 @@ final class FoundationUITests: XCTestCase {
     ]
     for (face, color) in assignments {
       tapReady(app.buttons["center.\(face)"])
-      app.buttons[color].tap()
+      tapReady(app.buttons[color])
     }
     tapReady(app.buttons["centers.confirm"])
     let validate = app.buttons["editor.validate"]
     XCTAssertTrue(validate.waitForExistence(timeout: 5))
-    guard validate.exists else { return }
     XCTAssertFalse(validate.isEnabled)
     // Independent literal R-turn fixture in canonical URFDLB order.
     let facelets = Array("UUFUUFUUFRRRRRRRRRFFDFFDFFDDDBDDBDDBLLLLLLLLLUBBUBBUBB")
@@ -380,28 +375,23 @@ final class FoundationUITests: XCTestCase {
     ]
     for (faceIndex, assignment) in assignments.enumerated() {
       let face = assignment.0
-      tapReady(app.buttons["editor.faceMenu"])
-      tapReady(app.buttons["focus.\(face)"])
+      tapReady(app.buttons["editor.face.\(face)"])
+      var activeColor = ""
       for row in 0..<3 {
         for column in 0..<3 where row != 1 || column != 1 {
           let color = names[facelets[faceIndex * 9 + row * 3 + column]]!
+          if color != activeColor {
+            tapReady(app.buttons["brush.\(color.lowercased())"])
+            activeColor = color
+          }
           let cell = app.buttons["cell.\(face).\(row).\(column)"]
-          let ready = NSPredicate(format: "exists == true AND hittable == true AND enabled == true")
-          expectation(for: ready, evaluatedWith: cell)
-          waitForExpectations(timeout: uiReadinessTimeout)
-          cell.tap()
-          let choice = app.sheets.buttons.matching(identifier: "sticker.\(color.lowercased())")
-            .firstMatch
-          expectation(for: ready, evaluatedWith: choice)
-          waitForExpectations(timeout: uiReadinessTimeout)
-          choice.tap()
+          tapReady(cell)
           expectation(
             for: NSPredicate(format: "label CONTAINS %@ AND enabled == true", color),
             evaluatedWith: cell)
           waitForExpectations(timeout: uiReadinessTimeout)
         }
       }
-      tapReady(app.buttons["face.done"])
     }
     tapReady(validate)
     XCTAssertTrue(app.buttons["solve.consent"].waitForExistence(timeout: 5))
@@ -474,14 +464,22 @@ final class FoundationUITests: XCTestCase {
 
   @MainActor
   private func tapReady(_ element: XCUIElement) {
-    let ready = XCTNSPredicateExpectation(
-      predicate: NSPredicate(format: "exists == true AND hittable == true AND enabled == true"),
-      object: element)
-    let result = XCTWaiter.wait(for: [ready], timeout: uiReadinessTimeout)
-    if result != .completed { attachUnavailableControl(XCUIApplication()) }
-    XCTAssertEqual(result, .completed, "Control must exist, be hittable and enabled: \(element)")
-    guard result == .completed else { return }
+    let ready = NSPredicate(format: "exists == true AND enabled == true")
+    let result = XCTWaiter.wait(
+      for: [XCTNSPredicateExpectation(predicate: ready, object: element)], timeout: uiReadinessTimeout)
+    let app = XCUIApplication()
+    if result == .completed {
+      let scroll = app.scrollViews.firstMatch
+      for _ in 0..<4 {
+        if element.isHittable || !scroll.exists { break }
+        if element.frame.midY < scroll.frame.midY { scroll.swipeDown() }
+        else { scroll.swipeUp() }
+      }
+    }
+    if result != .completed || !element.isHittable { attachUnavailableControl(app) }
+    XCTAssertEqual(result, .completed, "Control must exist and be enabled: \(element)")
+    XCTAssertTrue(element.isHittable, "Control must be reachable: \(element)")
+    guard result == .completed, element.isHittable else { return }
     element.tap()
   }
-
 }

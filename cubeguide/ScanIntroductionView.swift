@@ -6,13 +6,18 @@ struct ScanIntroductionView: View {
   let cancel: () -> Void
 
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 20) {
+    ScreenScaffold {
+      VStack(alignment: .leading, spacing: 6) {
         Text("Scan your cube")
           .font(.largeTitle.bold())
           .accessibilityAddTraits(.isHeader)
         Text("Show all six faces without turning any layer.")
           .font(.title3)
+          .foregroundStyle(.secondary)
+      }
+      .padding(.top, 4)
+
+      VStack(spacing: 12) {
         introStep(
           number: 1, title: "Hold the whole cube", symbol: "camera.viewfinder",
           detail: "Fit one complete face inside the grid and keep the named neighbor at the top.",
@@ -23,25 +28,35 @@ struct ScanIntroductionView: View {
           identifier: "scan.intro.sixFaces")
         introStep(
           number: 3, title: "Review every color", symbol: "square.grid.3x3.fill",
-          detail: "Adjust the corners and tap any color label that does not match your cube.",
+          detail: "Clear stickers classify automatically. Tap any flagged tile to confirm or paint it.",
           identifier: "scan.intro.review")
-        Label("Camera access is requested only after you start.", systemImage: "hand.raised")
+      }
+
+      HStack(spacing: 10) {
+        Image(systemName: "hand.raised.fill")
+          .foregroundStyle(Color.accentColor)
+          .accessibilityHidden(true)
+        Text("Camera access is requested only after you start. Photos are never stored.")
+          .font(.footnote)
           .foregroundStyle(.secondary)
+      }
+      .padding(.horizontal, 4)
+
+      VStack(spacing: 10) {
         CTAButton(
-          "Start scanning", symbol: "camera", identifier: "scan.start", kind: .primary
-        ) {
-          start()
-        }
+          "Start scanning", symbol: "camera", identifier: "scan.start", kind: .primary,
+          action: start
+        )
         CTAButton(
-          "Enter colors manually", identifier: "scan.manualFallback", kind: .secondary,
-          action: enterManually
+          "Enter colors manually", symbol: "square.grid.3x3", identifier: "scan.manualFallback",
+          kind: .secondary, action: enterManually
         )
         Button("Not now", action: cancel)
+          .font(.subheadline.weight(.medium))
+          .foregroundStyle(.secondary)
           .frame(maxWidth: .infinity, minHeight: 44)
           .accessibilityIdentifier("scan.cancelIntro")
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding()
     }
   }
 
@@ -50,19 +65,25 @@ struct ScanIntroductionView: View {
   ) -> some View {
     HStack(alignment: .top, spacing: 14) {
       ZStack {
-        RoundedRectangle(cornerRadius: 12).fill(.tint.opacity(0.14))
-        Image(systemName: symbol).font(.system(size: 32)).foregroundStyle(.tint)
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+          .fill(Color.appAccentSoft)
+        Image(systemName: symbol)
+          .font(.system(size: 26, weight: .semibold))
+          .foregroundStyle(Color.accentColor)
       }
-      .frame(width: 72, height: 72)
+      .frame(width: 58, height: 58)
       .accessibilityHidden(true)
+
       VStack(alignment: .leading, spacing: 4) {
-        Text("\(number). \(title)").font(.headline)
-        Text(detail).foregroundStyle(.secondary)
+        Text("\(number). \(title)")
+          .font(.headline)
+        Text(detail)
+          .font(.subheadline)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
       }
     }
-    .padding()
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
+    .card()
     .accessibilityElement(children: .combine)
     .accessibilityIdentifier(identifier)
   }

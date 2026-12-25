@@ -138,9 +138,73 @@ public struct ScanDraft: Equatable, Sendable, Codable {
     let value = try accepted(face)
     return try replacing(value.assigningCenter(color))
   }
+  /// Assigns a center color to `face`, atomically swapping with another face if that face already
+  /// owns `color` (when `face` also has an existing center color).
+  public func swappingOrAssigningCenter(_ color: CubeColor, to face: Face) throws -> ScanDraft {
+    let target = try accepted(face)
+    if target.centerName == color {
+      return try replacing(target)
+    }
+    let (nextRevision, overflow) = revision.addingReportingOverflow(1)
+    guard !overflow else { throw ScanError.revisionExhausted }
+    var updatedFaces = faces
+    if let existingIndex = updatedFaces.firstIndex(where: { $0?.slot != face && $0?.centerName == color }),
+      let other = updatedFaces[existingIndex]
+    {
+      guard let previousColor = target.centerName else { throw ScanError.duplicateCenter }
+      updatedFaces[existingIndex] = try other.assigningCenter(previousColor)
+    }
+    updatedFaces[Int(face.rawValue)] = try target.assigningCenter(color)
+    return try ScanDraft(faces: updatedFaces, revision: nextRevision)
+  }
   public func rotating(_ face: Face, by turns: QuarterTurns) throws -> ScanDraft {
     let value = try accepted(face)
     return try replacing(value.rotating(by: turns))
+  }
+  /// Confirms every unconfirmed non-center sticker on one face using the supplied classification.
+  public func confirmingFace(_ face: Face, using classification: ScanClassification) throws
+    -> ScanDraft
+  {
+    guard classification.revision == revision, classification.stickers.count == 54 else {
+      throw ScanError.invalidMeasurement
+    }
+    let existing = try accepted(face)
+    let base = Int(face.rawValue) * 9
+    var overrides = existing.manualOverrides
+    for index in 0..<9 where index != 4 {
+      if overrides[index] == nil {
+        overrides[index] = classification.stickers[base + index].color
+      }
+    }
+    let updated = try ScanFace(
+      slot: existing.slot, measurements: existing.measurements, metadata: existing.metadata,
+      centerName: existing.centerName, manualOverrides: overrides,
+      correctionTurns: existing.correctionTurns)
+    return try replacing(updated)
+  }
+  /// Confirms all remaining stickers needing review across all six faces in a single atomic revision.
+  public func confirmingAll(using classification: ScanClassification) throws -> ScanDraft {
+    guard classification.revision == revision, classification.stickers.count == 54 else {
+      throw ScanError.invalidMeasurement
+    }
+    let (nextRevision, overflow) = revision.addingReportingOverflow(1)
+    guard !overflow else { throw ScanError.revisionExhausted }
+    var updatedFaces = faces
+    for face in Face.allCases {
+      let existing = try accepted(face)
+      let base = Int(face.rawValue) * 9
+      var overrides = existing.manualOverrides
+      for index in 0..<9 where index != 4 {
+        if overrides[index] == nil && classification.stickers[base + index].needsReview {
+          overrides[index] = classification.stickers[base + index].color
+        }
+      }
+      updatedFaces[Int(face.rawValue)] = try ScanFace(
+        slot: existing.slot, measurements: existing.measurements, metadata: existing.metadata,
+        centerName: existing.centerName, manualOverrides: overrides,
+        correctionTurns: existing.correctionTurns)
+    }
+    return try ScanDraft(faces: updatedFaces, revision: nextRevision)
   }
   private enum CodingKeys: String, CodingKey { case faces, revision }
   public init(from decoder: any Decoder) throws {

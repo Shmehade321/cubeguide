@@ -1,7 +1,7 @@
 import CubeCore
 import CubeScan
 @testable import CubeSession
-import RealityKit
+import SceneKit
 import Testing
 @testable import cubeguide
 
@@ -20,14 +20,12 @@ extension PresentationTests {
         try checkHighlights(scene, wholeCube: false)
         scene.samplePreview(progress: 0.5)
         try checkHighlights(scene, wholeCube: false)
-        // Guidance preparation cancels animation before enabling Play. The
-        // instruction must remain visible while the physical cube is aligned.
         scene.cancelPreview()
         try checkHighlights(scene, wholeCube: false)
         scene.display(draft: draft, pose: .identity, showColorLabels: true)
-        #expect(scene.root.findEntity(named: "instruction.direction") == nil)
+        #expect(scene.root.childNode(withName: "instruction.direction", recursively: true) == nil)
         #expect(scene.bodies.values.allSatisfy {
-          $0.findEntity(named: "instruction.highlight") == nil
+          $0.childNode(withName: "instruction.highlight", recursively: false) == nil
         })
       }
     }
@@ -37,10 +35,13 @@ extension PresentationTests {
       let draft = try PracticeExample.draft()
       let state = try draft.canonicalFacelets()
       let scene = CubeSceneModel(draft: draft)
-      let operations: [Regrip] = [.yawLeft, .yawRight, .topToward, .bottomToward,
-        .rollClockwise, .rollCounterclockwise]
+      let operations: [Regrip] = [
+        .yawLeft, .yawRight, .topToward, .bottomToward,
+        .rollClockwise, .rollCounterclockwise,
+      ]
       for operation in operations {
-        let action = GuideAction(id: try ActionID(sessionRevision: 1, moveIndex: 0, actionIndex: 0),
+        let action = GuideAction(
+          id: try ActionID(sessionRevision: 1, moveIndex: 0, actionIndex: 0),
           operation: .regrip(operation), before: state, after: state,
           fromPose: .identity, toPose: CubeOrientation.identity.regripped(operation))
         scene.beginPreview(action, palette: draft.palette, showColorLabels: true)
@@ -71,30 +72,32 @@ extension PresentationTests {
                   let selected: Bool
                   if case .turn(let move) = action.operation { selected = point.isOnLayer(move.face) }
                   else { selected = true }
-                  #expect(body.children.filter { $0.name == "instruction.highlight" }.count == (selected ? 1 : 0))
+                  #expect(body.childNodes.filter { $0.name == "instruction.highlight" }.count == (selected ? 1 : 0))
                 }
               }
               scene.cancelPreview()
-              #expect(scene.root.children.count == 26)
-              #expect(scene.root.findEntity(named: "instruction.direction") == nil)
+              #expect(scene.root.childNodes.count == 26)
+              #expect(scene.root.childNode(withName: "instruction.direction", recursively: true) == nil)
             }
           }
         }
       }
       #expect(scene.bodies.mapValues { ObjectIdentifier($0) } == bodies)
       scene.display(draft: draft, pose: .identity, showColorLabels: true)
-      #expect(scene.bodies.values.allSatisfy { $0.findEntity(named: "instruction.highlight") == nil })
+      #expect(scene.bodies.values.allSatisfy {
+        $0.childNode(withName: "instruction.highlight", recursively: false) == nil
+      })
     }
 
     private func checkHighlights(_ scene: CubeSceneModel, wholeCube: Bool) throws {
       var count = 0
       for (point, body) in scene.bodies {
-        let highlight = body.findEntity(named: "instruction.highlight")
+        let highlight = body.childNode(withName: "instruction.highlight", recursively: false)
         if wholeCube || point.z == 1 {
           let visible = try #require(highlight)
-          #expect(visible.isEnabled)
-          let bounds = visible.visualBounds(relativeTo: body)
-          #expect(bounds.extents.x > 0 && bounds.extents.y > 0 && bounds.extents.z > 0)
+          #expect(!visible.isHidden)
+          let (minB, maxB) = visible.boundingBox
+          #expect(maxB.x > minB.x && maxB.y > minB.y && maxB.z > minB.z)
           count += 1
         } else {
           #expect(highlight == nil)
@@ -102,6 +105,5 @@ extension PresentationTests {
       }
       #expect(count == (wholeCube ? 26 : 9))
     }
-
   }
 }

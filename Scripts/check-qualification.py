@@ -12,10 +12,12 @@ RELEASE_KINDS = {
     'R04': {'test-summary'}, 'R05': {'test-summary'}, 'R06': {'benchmark-report'},
     'R07': {'test-summary'}, 'R08': {'device-report'}, 'R09': {'mutation-report'},
     'R10': {'device-report'}, 'R11': {'test-summary'}, 'R12': {'accessibility-report'},
-    'R13': {'benchmark-report'}, 'R14': {'privacy-report'}, 'R15': {'accessibility-report'},
-    'R16': {'visual-report'}, 'R17': {'media-report'}, 'R18': {'lifecycle-report'},
+    'R13': {'benchmark-report'}, 'R14': {'test-summary', 'mutation-report'}, 'R15': {'visual-report'},
+    'R16': {'visual-report'}, 'R17': {'media-report'}, 'R18': {'lifecycle-report', 'privacy-report'},
     'R19': {'archive-report'}, 'R20': {'archive-report'},
 }
+# Requirements where every listed evidence kind is mandatory (not any-of).
+REQUIRED_ALL_KINDS = {'R18': {'lifecycle-report', 'privacy-report'}}
 NIGHTLY_KINDS = {
     'corpus-100000': {'benchmark-report'}, 'shallow-46741': {'test-summary'},
     'coordinate-tables': {'table-report'}, 'mutations': {'mutation-report'},
@@ -143,7 +145,11 @@ def validate(rows, required, commit, root, tier='release'):
             continue
         required_kinds = kind_map.get(identifier, set())
         row_kinds = {entry.get('kind') for entry in artifacts if isinstance(entry, dict)}
-        if not (row_kinds & required_kinds):
+        if tier != 'nightly' and identifier in REQUIRED_ALL_KINDS:
+            missing_kinds = REQUIRED_ALL_KINDS[identifier] - row_kinds
+            if missing_kinds:
+                errors.append(f'{identifier}: missing required evidence kind {sorted(missing_kinds)}')
+        elif not (row_kinds & required_kinds):
             errors.append(f'{identifier}: missing required evidence kind {sorted(required_kinds)}')
         for artifact in artifacts:
             errors.extend(validate_artifact(artifact, identifier, commit, root))

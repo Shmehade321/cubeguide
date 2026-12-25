@@ -1,11 +1,12 @@
 import Foundation
 
 enum CubeRendererPolicy {
-  /// RealityKit's non-AR ARView has a reproducible CoreRE teardown crash on iOS 18.5.
-  /// iOS 18 uses the already-tested static before/after renderer; newer runtimes use 3D.
+  /// The unified SceneKit 3D renderer runs reliably across all supported iOS 18.0+ runtimes
+  /// without RealityKit's CoreRE ARView teardown crash. Reduce Motion still selects the static
+  /// before/after renderer independently via accessibility settings.
   nonisolated static func requiresStaticRenderer(
     _ version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
   ) -> Bool {
-    version.majorVersion < 26
+    version.majorVersion < 18
   }
 }

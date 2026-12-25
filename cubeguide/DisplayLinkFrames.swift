@@ -22,6 +22,12 @@ final class DisplayLinkFrames: PreviewFrameSource {
     update = nil
   }
 
+  isolated deinit {
+    link?.invalidate()
+    link = nil
+    update = nil
+  }
+
   private final class Target: NSObject {
     weak var owner: DisplayLinkFrames?
     init(owner: DisplayLinkFrames) { self.owner = owner }

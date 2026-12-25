@@ -55,6 +55,11 @@
       "id": "A08",
       "path": "docs/evidence/a08/shots.json",
       "source": "docs/graphics-provenance.md"
+    },
+    {
+      "id": "N00",
+      "path": "cubeguide/phrases.json",
+      "source": "docs/graphics-provenance.md"
     }
   ]
 }

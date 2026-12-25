@@ -35,6 +35,10 @@ public struct ManualDraft: Equatable, Sendable, Codable {
   /// Every color the user reviewed and accepted from a complete, legal scan, so a later
   /// correction starts from that input rather than from empty entry.
   init(acceptedScan facelets: Facelets, palette: CenterPalette, revision: UInt64) {
+    self.init(facelets: facelets, palette: palette, revision: revision)
+  }
+  /// Read-only display draft built from canonical facelets and a center palette.
+  public init(facelets: Facelets, palette: CenterPalette, revision: UInt64 = 0) {
     self.init(
       palette: palette, cells: facelets.faces.map { palette.colors[Int($0.rawValue)] },
       revision: revision)

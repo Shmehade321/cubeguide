@@ -221,8 +221,23 @@ public actor SessionStore {
     try replace(CheckedArchive.encode(preferences), file: preferencesFile,
       temporary: preferencesTemporary)
   }
+  public func loadDiagnostics() async throws -> [DiagnosticRecord] {
+    guard let bytes = try read(diagnosticsFile, limit: DiagnosticsArchive.maximumBytes) else {
+      return []
+    }
+    return try DiagnosticsArchive.decode(bytes)
+  }
+  public func appendDiagnostic(_ record: DiagnosticRecord, lease: StorageLease) async throws {
+    guard lease == self.lease else { throw SessionStoreError.staleLease }
+    let existing = (try? await loadDiagnostics()) ?? []
+    let updated = DiagnosticsArchive.bounded(existing + [record])
+    try replace(
+      DiagnosticsArchive.encode(updated), file: diagnosticsFile, temporary: diagnosticsTemporary)
+  }
   private var preferencesFile: String { "preferences.json" }
   private var preferencesTemporary: String { "preferences.pending" }
+  private var diagnosticsFile: String { "diagnostics.json" }
+  private var diagnosticsTemporary: String { "diagnostics.pending" }
   public func currentLease() -> StorageLease { lease }
   private var manualStartFile: String { "manual-start.json" }
   private var manualStartTemporary: String { "manual-start.pending" }
@@ -243,7 +258,7 @@ public actor SessionStore {
     guard let bytes = try read(file) else { return nil }
     return try GuideArchive.decode(bytes)
   }
-  private func read(_ name: String) throws -> Data? {
+  private func read(_ name: String, limit: Int = GuideArchive.maximumBytes) throws -> Data? {
     guard let directory else { return memory[name] }
     let file = directory.appendingPathComponent(name)
     let descriptor = Darwin.open(file.path, O_RDONLY)
@@ -253,7 +268,7 @@ public actor SessionStore {
     }
     let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
     defer { try? handle.close() }
-    let bytes = try handle.read(upToCount: GuideArchive.maximumBytes + 1) ?? Data()
+    let bytes = try handle.read(upToCount: limit + 1) ?? Data()
     return bytes
   }
   public func save(_ request: GuideSaveRequest, palette: CenterPalette, lease: StorageLease) throws
@@ -328,7 +343,7 @@ public actor SessionStore {
     guard let directory else { memory.removeAll(); return self.lease }
     for name in [
       file, temporary, draftFile, draftTemporary, manualStartFile, manualStartTemporary,
-      preferencesFile, preferencesTemporary,
+      preferencesFile, preferencesTemporary, diagnosticsFile, diagnosticsTemporary,
     ] {
       let ownedFile = directory.appendingPathComponent(name)
       if FileManager.default.fileExists(atPath: ownedFile.path) {

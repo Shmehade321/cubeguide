@@ -34,7 +34,8 @@ struct StaticCubeDrawing {
   }
 
   static func project(_ point: SIMD3<Float>) -> CGPoint {
-    CGPoint(x: CGFloat(0.8 * (point.x - point.z)),
+    CGPoint(
+      x: CGFloat(0.8 * (point.x - point.z)),
       y: CGFloat(-point.y + 0.4 * (point.x + point.z)))
   }
 
@@ -46,22 +47,46 @@ struct StaticCubeDrawing {
 struct GuideDirectionStroke {
   let points: [SIMD3<Float>]
   let movingCubies: Int
+  let viewedFace: Face?
+
   init(operation: GuideOperation) {
+    self.init(operation: operation, viewedFace: .front)
+  }
+
+  init(action: GuideAction) {
+    let face: Face?
+    if case .turn(let move) = action.operation {
+      face = action.fromPose.viewFace(for: move.face)
+    } else {
+      face = nil
+    }
+    self.init(operation: action.operation, viewedFace: face)
+  }
+
+  private init(operation: GuideOperation, viewedFace: Face?) {
     let rotation: CubeRotation
     let start: SIMD3<Float>
     let offset: SIMD3<Float>
     switch operation {
     case .turn(let move):
-      rotation = CubeRotation(axis: .front, turns: move.turns)
-      start = SIMD3(0,2,0)
-      offset = SIMD3(0,0,1.8)
+      let targetFace = viewedFace ?? .front
+      self.viewedFace = targetFace
+      rotation = CubeRotation(axis: targetFace, turns: move.turns)
+      let axisVector = StaticCubeDrawing.vector(CubeGeometry.axis(for: targetFace))
+      offset = axisVector * 1.8
+      switch targetFace {
+      case .front, .back: start = SIMD3(0, 2, 0)
+      case .right, .left: start = SIMD3(0, 2, 0)
+      case .up, .down: start = SIMD3(0, 0, 2)
+      }
       movingCubies = 9
     case .regrip(let regrip):
+      self.viewedFace = nil
       rotation = CubeRotation(regrip: regrip)
       switch regrip {
-      case .yawLeft, .yawRight: start = SIMD3(0,0,2)
-      case .bottomToward: start = SIMD3(0,-2,0)
-      default: start = SIMD3(0,2,0)
+      case .yawLeft, .yawRight: start = SIMD3(0, 0, 2)
+      case .bottomToward: start = SIMD3(0, -2, 0)
+      default: start = SIMD3(0, 2, 0)
       }
       offset = .zero
       movingCubies = 26

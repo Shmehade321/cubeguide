@@ -1,3 +1,4 @@
+@preconcurrency import AVFoundation
 import CubeCore
 import CubeScan
 import CubeSession
@@ -53,6 +54,37 @@ func cameraQualityHints() {
   #expect(assessment.hints.contains { $0.contains("edges") })
   #expect(assessment.hints.contains { $0.contains("steady") })
   #expect(CameraQuality.assess([0, 0, 0]).hints.count == 1)
+}
+
+@Test("Camera quality croppedRegion ignores bright glare outside the cube crop")
+@MainActor
+func cameraQualityCroppedRegionIgnoresBackgroundGlare() throws {
+  let width = 100
+  let height = 100
+  var rgb = Array(repeating: UInt8(255), count: width * height * 3)
+  // Fill the central 50%x50% cube region with alternating mid-tone sticker squares (zero glare).
+  for y in 25..<75 {
+    for x in 25..<75 {
+      let idx = (y * width + x) * 3
+      let bright = ((x / 10) + (y / 10)).isMultiple(of: 2)
+      rgb[idx] = bright ? 180 : 60
+      rgb[idx + 1] = bright ? 70 : 140
+      rgb[idx + 2] = bright ? 60 : 190
+    }
+  }
+  let fullAssessment = CameraQuality.assess(rgb)
+  #expect(fullAssessment.hints.contains { $0.contains("glare") })
+
+  let corners = try [
+    ImagePoint(x: 0.25, y: 0.25),
+    ImagePoint(x: 0.75, y: 0.25),
+    ImagePoint(x: 0.75, y: 0.75),
+    ImagePoint(x: 0.25, y: 0.75),
+  ]
+  let cropped = CameraQuality.croppedRegion(rgb: rgb, width: width, height: height, corners: corners)
+  let croppedAssessment = CameraQuality.assess(cropped)
+  #expect(!croppedAssessment.hints.contains { $0.contains("glare") })
+  #expect(!croppedAssessment.hints.contains { $0.contains("direct light") })
 }
 
 @MainActor
@@ -152,3 +184,122 @@ func cameraViewfinderCrop() {
     CameraImageProcessor.corners(for: nil, imageSize: CGSize(width: 3024, height: 4032))
       == CameraImageProcessor.defaultCorners())
 }
+
+private final class TorchTestWorker: CameraSessionControlling, @unchecked Sendable {
+  nonisolated let session = AVCaptureSession()
+  private let lock = NSLock()
+  private var pending: [(enabled: Bool, completion: @Sendable (Bool) -> Void)] = []
+
+  nonisolated func start() async throws -> Bool { true }
+  nonisolated func stop() {}
+  nonisolated func setTorch(_ enabled: Bool, completion: @escaping @Sendable (Bool) -> Void) {
+    lock.lock()
+    pending.append((enabled, completion))
+    lock.unlock()
+  }
+  nonisolated func capture(delegate: AVCapturePhotoCaptureDelegate, rotationAngle: CGFloat) {}
+
+  func popNext() -> (enabled: Bool, completion: @Sendable (Bool) -> Void)? {
+    lock.lock()
+    defer { lock.unlock() }
+    return pending.isEmpty ? nil : pending.removeFirst()
+  }
+}
+
+@MainActor
+private func waitUntil(
+  timeout: Duration = .milliseconds(500),
+  _ condition: @MainActor () -> Bool
+) async {
+  let deadline = ContinuousClock.now.advanced(by: timeout)
+  while !condition() && ContinuousClock.now < deadline {
+    try? await Task.sleep(for: .milliseconds(5))
+  }
+}
+
+@MainActor
+private func drainMainActor() async {
+  // Enqueue two sequential MainActor hops so previously spawned unstructured
+  // `Task { @MainActor in ... }` closures have completed before assertions run.
+  await Task { @MainActor in }.value
+  await Task { @MainActor in }.value
+}
+
+@MainActor
+@Test("CameraCapture ignores stale torch completions after stop or interruption and honors current actual state")
+func cameraCaptureIgnoresStaleTorchCompletions() async throws {
+  let worker = TorchTestWorker()
+  let capture = CameraCapture(sessionWorker: worker)
+
+  // Stale completion after stop() must not restore isTorchOn.
+  capture.toggleTorch()
+  let first = try #require(worker.popNext())
+  #expect(first.enabled)
+  capture.stop()
+  first.completion(true)
+  await drainMainActor()
+  #expect(!capture.isTorchOn)
+
+  // Current completion reporting hardware lock failure keeps isTorchOn false.
+  capture.toggleTorch()
+  let failedLock = try #require(worker.popNext())
+  #expect(failedLock.enabled)
+  failedLock.completion(false)
+  await drainMainActor()
+  #expect(!capture.isTorchOn)
+
+  // Current completion succeeding updates isTorchOn to true.
+  capture.toggleTorch()
+  let succeeded = try #require(worker.popNext())
+  succeeded.completion(true)
+  await waitUntil { capture.isTorchOn }
+  #expect(capture.isTorchOn)
+
+  // Turn off cleanly, then toggle on and synchronously interrupt before the completion arrives.
+  capture.toggleTorch()
+  let turnOff = try #require(worker.popNext())
+  #expect(!turnOff.enabled)
+  turnOff.completion(false)
+  await waitUntil { !capture.isTorchOn }
+  #expect(!capture.isTorchOn)
+
+  capture.toggleTorch()
+  let staleAfterInterrupt = try #require(worker.popNext())
+  #expect(staleAfterInterrupt.enabled)
+  NotificationCenter.default.post(
+    name: AVCaptureSession.wasInterruptedNotification, object: worker.session)
+  staleAfterInterrupt.completion(true)
+  await drainMainActor()
+  #expect(!capture.isTorchOn)
+}
+
+@MainActor
+@Test("Camera quality croppedGrid preserves 1-pixel sharpness on high-resolution smooth ramps")
+func cameraQualitySmoothRampDetectsSoftness() throws {
+  let width = 1200
+  let height = 1200
+  var rgb = [UInt8](repeating: 0, count: width * height * 3)
+  for y in 0..<height {
+    let rowBase = y * width * 3
+    for x in 0..<width {
+      let v = UInt8((220 * x) / (width - 1))
+      let idx = rowBase + x * 3
+      rgb[idx] = v
+      rgb[idx + 1] = v
+      rgb[idx + 2] = v
+    }
+  }
+  let corners = try [
+    ImagePoint(x: 0.1, y: 0.1), ImagePoint(x: 0.9, y: 0.1),
+    ImagePoint(x: 0.9, y: 0.9), ImagePoint(x: 0.1, y: 0.9),
+  ]
+  let cropped = CameraQuality.croppedGrid(rgb: rgb, width: width, height: height, corners: corners)
+  let adjacent = try #require(cropped.adjacentChange)
+  #expect(adjacent < 0.004)
+  let assessment = CameraQuality.assess(
+    cropped.rgb, width: cropped.width, height: cropped.height,
+    adjacentChange: cropped.adjacentChange)
+  #expect(assessment.hints.contains { $0.contains("soft") || $0.contains("Steady") })
+}
+
+

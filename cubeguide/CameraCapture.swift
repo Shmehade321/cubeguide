@@ -19,6 +19,9 @@ final class CameraCapture: NSObject, ScanCamera {
   private var frozenData: Data?
   private(set) var frozenImage: UIImage?
   private(set) var qualityHints: [String] = []
+  private(set) var isTorchOn = false
+  private(set) var hasTorch = false
+  private var torchRequestGeneration: UInt64 = 0
   /// The on-screen capture grid; a frozen face's default crop is exactly this grid.
   @ObservationIgnored var viewfinder: ViewfinderLayout?
 
@@ -35,19 +38,39 @@ final class CameraCapture: NSObject, ScanCamera {
         forName: AVCaptureSession.wasInterruptedNotification, object: sessionWorker.session,
         queue: .main
       ) { [weak self] _ in
-        Task { @MainActor in self?.sessionInterrupted() }
+        MainActor.assumeIsolated { self?.sessionInterrupted() }
       },
       center.addObserver(
         forName: AVCaptureSession.runtimeErrorNotification, object: sessionWorker.session,
         queue: .main
       ) { [weak self] _ in
-        Task { @MainActor in self?.sessionInterrupted() }
+        MainActor.assumeIsolated { self?.sessionInterrupted() }
       },
     ]
   }
 
   isolated deinit {
+    startupTask?.cancel()
+    processingTask?.cancel()
+    sessionWorker.setTorch(false) { _ in }
+    sessionWorker.stop()
     for token in notificationTokens { NotificationCenter.default.removeObserver(token) }
+  }
+
+  func toggleTorch() {
+    let desired = !isTorchOn
+    torchRequestGeneration &+= 1
+    let request = torchRequestGeneration
+    sessionWorker.setTorch(desired) { [weak self] actual in
+      Task { @MainActor in
+        guard let self, self.torchRequestGeneration == request else { return }
+        self.isTorchOn = actual
+      }
+    }
+  }
+
+  func focus(at normalizedPoint: CGPoint) {
+    sessionWorker.focus(at: normalizedPoint)
   }
 
   func start(slot: Face, event: @escaping @MainActor @Sendable (ScanCameraEvent) -> Void) {
@@ -69,13 +92,15 @@ final class CameraCapture: NSObject, ScanCamera {
         return
       }
       do {
-        try await sessionWorker.start()
+        let torchAvailable = try await sessionWorker.start()
         // stop() already stopped the worker; a newer start() owns the running session.
         guard !Task.isCancelled else { return }
         guard cameraEvent != nil else {
+          sessionWorker.setTorch(false) { _ in }
           sessionWorker.stop()
           return
         }
+        hasTorch = torchAvailable
         startupTask = nil
         event(.ready)
       } catch {
@@ -136,6 +161,11 @@ final class CameraCapture: NSObject, ScanCamera {
     processingTask?.cancel()
     processingTask = nil
     cameraEvent = nil
+    torchRequestGeneration &+= 1
+    isTorchOn = false
+    if hasTorch {
+      sessionWorker.setTorch(false) { _ in }
+    }
     sessionWorker.stop()
   }
 
@@ -155,7 +185,9 @@ final class CameraCapture: NSObject, ScanCamera {
       try Task.checkCancellation()
       return try CameraImageProcessor.process(data, slot: slot, corners: corners)
     }.value
+    try Task.checkCancellation()
     guard frozenImage != nil else { throw CancellationError() }
+    qualityHints = result.quality.hints
     return result.face
   }
 
@@ -163,13 +195,19 @@ final class CameraCapture: NSObject, ScanCamera {
     attemptGuard.invalidate()
     processingTask?.cancel()
     processingTask = nil
+    torchRequestGeneration &+= 1
+    isTorchOn = false
+    if hasTorch {
+      sessionWorker.setTorch(false) { _ in }
+    }
     cameraEvent?(.interrupted(.cameraUnavailable))
     cameraEvent = nil
   }
 
   private func activeInterfaceOrientation() -> UIInterfaceOrientation {
-    UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.interfaceOrientation }
-      .first ?? .portrait
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let active = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+    return active?.interfaceOrientation ?? .portrait
   }
 }
 
@@ -201,9 +239,18 @@ struct CaptureAttemptGuard {
 
 protocol CameraSessionControlling: AnyObject, Sendable {
   nonisolated var session: AVCaptureSession { get }
-  nonisolated func start() async throws
+  nonisolated func start() async throws -> Bool
   nonisolated func stop()
+  nonisolated func setTorch(_ enabled: Bool, completion: @escaping @Sendable (Bool) -> Void)
+  nonisolated func focus(at normalizedPoint: CGPoint)
   nonisolated func capture(delegate: AVCapturePhotoCaptureDelegate, rotationAngle: CGFloat)
+}
+
+extension CameraSessionControlling {
+  nonisolated func setTorch(_ enabled: Bool, completion: @escaping @Sendable (Bool) -> Void) {
+    completion(false)
+  }
+  nonisolated func focus(at normalizedPoint: CGPoint) {}
 }
 
 private final class CameraSessionWorker: CameraSessionControlling, @unchecked Sendable {
@@ -212,14 +259,16 @@ private final class CameraSessionWorker: CameraSessionControlling, @unchecked Se
   nonisolated private let queue = DispatchQueue(
     label: "com.cubeguide.camera.session", qos: .userInitiated)
   nonisolated(unsafe) private var configured = false
+  nonisolated(unsafe) private var device: AVCaptureDevice?
 
-  nonisolated func start() async throws {
+  nonisolated func start() async throws -> Bool {
     try await withCheckedThrowingContinuation { continuation in
       queue.async { [self] in
         do {
           try configureIfNeeded()
           if !session.isRunning { session.startRunning() }
-          continuation.resume()
+          let torchSupported = device?.hasTorch == true && device?.isTorchModeSupported(.on) == true
+          continuation.resume(returning: torchSupported)
         } catch {
           continuation.resume(throwing: error)
         }
@@ -230,6 +279,50 @@ private final class CameraSessionWorker: CameraSessionControlling, @unchecked Se
   nonisolated func stop() {
     queue.async { [session] in
       if session.isRunning { session.stopRunning() }
+    }
+  }
+
+  nonisolated func setTorch(_ enabled: Bool, completion: @escaping @Sendable (Bool) -> Void) {
+    queue.async { [self] in
+      guard let device, device.hasTorch else {
+        completion(false)
+        return
+      }
+      let target: AVCaptureDevice.TorchMode = enabled ? .on : .off
+      guard device.isTorchModeSupported(target),
+        (try? device.lockForConfiguration()) != nil
+      else {
+        completion(device.torchMode == .on)
+        return
+      }
+      defer { device.unlockForConfiguration() }
+      device.torchMode = target
+      completion(device.torchMode == .on)
+    }
+  }
+
+  nonisolated func focus(at normalizedPoint: CGPoint) {
+    queue.async { [self] in
+      guard let device, (try? device.lockForConfiguration()) != nil else { return }
+      defer { device.unlockForConfiguration() }
+      let clamped = CGPoint(
+        x: min(1, max(0, normalizedPoint.x)),
+        y: min(1, max(0, normalizedPoint.y)))
+      if device.isFocusPointOfInterestSupported {
+        device.focusPointOfInterest = clamped
+        if device.isFocusModeSupported(.continuousAutoFocus) {
+          device.focusMode = .continuousAutoFocus
+        } else if device.isFocusModeSupported(.autoFocus) {
+          device.focusMode = .autoFocus
+        }
+      }
+      if device.isExposurePointOfInterestSupported,
+        device.isExposureModeSupported(.continuousAutoExposure)
+      {
+        device.exposurePointOfInterest = clamped
+        device.exposureMode = .continuousAutoExposure
+      }
+      device.isSubjectAreaChangeMonitoringEnabled = true
     }
   }
 
@@ -249,9 +342,10 @@ private final class CameraSessionWorker: CameraSessionControlling, @unchecked Se
   nonisolated private func configureIfNeeded() throws {
     guard !configured else { return }
     guard
-      let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+      let captureDevice = AVCaptureDevice.default(
+        .builtInWideAngleCamera, for: .video, position: .back)
     else { throw CameraError.unavailable }
-    let input = try AVCaptureDeviceInput(device: device)
+    let input = try AVCaptureDeviceInput(device: captureDevice)
     session.beginConfiguration()
     defer { session.commitConfiguration() }
     session.sessionPreset = .photo
@@ -261,19 +355,20 @@ private final class CameraSessionWorker: CameraSessionControlling, @unchecked Se
     session.addInput(input)
     session.addOutput(output)
     output.maxPhotoQualityPrioritization = .quality
+    device = captureDevice
     // The input and output are attached now, so this session is configured even if the optional
     // focus/exposure preferences cannot be applied; failing here would leave a half-configured
     // session that rejects every later attempt to add the same input.
     configured = true
-    guard (try? device.lockForConfiguration()) != nil else { return }
-    defer { device.unlockForConfiguration() }
-    if device.isFocusModeSupported(.continuousAutoFocus) {
-      device.focusMode = .continuousAutoFocus
+    guard (try? captureDevice.lockForConfiguration()) != nil else { return }
+    defer { captureDevice.unlockForConfiguration() }
+    if captureDevice.isFocusModeSupported(.continuousAutoFocus) {
+      captureDevice.focusMode = .continuousAutoFocus
     }
-    if device.isExposureModeSupported(.continuousAutoExposure) {
-      device.exposureMode = .continuousAutoExposure
+    if captureDevice.isExposureModeSupported(.continuousAutoExposure) {
+      captureDevice.exposureMode = .continuousAutoExposure
     }
-    device.isSubjectAreaChangeMonitoringEnabled = true
+    captureDevice.isSubjectAreaChangeMonitoringEnabled = true
   }
 }
 
@@ -423,10 +518,14 @@ enum CameraImageProcessor {
       width: width, height: height, sourceOrientation: recordedOrientation,
       sourceMirrored: recordedMirroring,
       corners: corners, pose: pose, samplingVersion: "homography-srgb-d65-v1")
+    let cropped = CameraQuality.croppedGrid(
+      rgb: rgb, width: width, height: height, corners: corners)
     return try Result(
       image: image,
       face: ScanFace(slot: slot, measurements: measurements, metadata: metadata),
-      quality: CameraQuality.assess(rgb))
+      quality: CameraQuality.assess(
+        cropped.rgb, width: cropped.width, height: cropped.height,
+        adjacentChange: cropped.adjacentChange))
   }
 }
 
@@ -440,14 +539,69 @@ struct CameraQualityAssessment: Equatable, Sendable {
 }
 
 enum CameraQuality {
+  /// Extracts RGB pixels inside the cropped cube face bounding box so background clutter
+  /// and overhead lights outside the cube do not trigger false glare/exposure hints.
+  nonisolated static func croppedRegion(
+    rgb: [UInt8], width: Int, height: Int, corners: [ImagePoint]
+  ) -> [UInt8] {
+    croppedGrid(rgb: rgb, width: width, height: height, corners: corners).rgb
+  }
+
+  nonisolated static func croppedGrid(
+    rgb: [UInt8], width: Int, height: Int, corners: [ImagePoint]
+  ) -> (rgb: [UInt8], width: Int, height: Int, adjacentChange: Double?) {
+    guard width > 0, height > 0, rgb.count == width * height * 3, corners.count == 4 else {
+      return (rgb, width, height, nil)
+    }
+    let minX = max(0, Int(floor((corners.map(\.x).min() ?? 0) * Double(width))))
+    let maxX = min(width - 1, Int(ceil((corners.map(\.x).max() ?? 1) * Double(width))) - 1)
+    let minY = max(0, Int(floor((corners.map(\.y).min() ?? 0) * Double(height))))
+    let maxY = min(height - 1, Int(ceil((corners.map(\.y).max() ?? 1) * Double(height))) - 1)
+    guard maxX > minX, maxY > minY else { return (rgb, width, height, nil) }
+    // Sample strided positions for exposure/glare and measure 1-pixel sharpness between
+    // adjacent source-pixel pairs (x, x + 1) so downsampling cannot mask soft focus.
+    let step = max(1, min(maxX - minX, maxY - minY) / 120)
+    let xs = Array(stride(from: minX, through: maxX, by: step))
+    let ys = Array(stride(from: minY, through: maxY, by: step))
+    var cropped: [UInt8] = []
+    cropped.reserveCapacity(ys.count * xs.count * 3)
+    var pairDiffSum = 0.0
+    var pairCount = 0
+    for y in ys {
+      let rowOffset = y * width * 3
+      for x in xs {
+        let idx = rowOffset + x * 3
+        let r = rgb[idx], g = rgb[idx + 1], b = rgb[idx + 2]
+        cropped.append(r)
+        cropped.append(g)
+        cropped.append(b)
+        if x + 1 <= maxX {
+          let nextIdx = idx + 3
+          let l0 = (0.2126 * Double(r) + 0.7152 * Double(g) + 0.0722 * Double(b)) / 255
+          let l1 = (0.2126 * Double(rgb[nextIdx]) + 0.7152 * Double(rgb[nextIdx + 1])
+            + 0.0722 * Double(rgb[nextIdx + 2])) / 255
+          pairDiffSum += abs(l0 - l1)
+          pairCount += 1
+        }
+      }
+    }
+    guard cropped.count >= 6 else { return (rgb, width, height, nil) }
+    let adjacent = pairCount > 0 ? pairDiffSum / Double(pairCount) : nil
+    return (cropped, xs.count, ys.count, adjacent)
+  }
+
   /// Advisory thresholds only. They never accept or reject a face; corpus qualification must
   /// calibrate any future blocking policy.
-  nonisolated static func assess(_ rgb: [UInt8]) -> CameraQualityAssessment {
+  nonisolated static func assess(
+    _ rgb: [UInt8], width: Int? = nil, height: Int? = nil,
+    adjacentChange precomputedAdjacent: Double? = nil
+  ) -> CameraQualityAssessment {
     guard rgb.count >= 6, rgb.count.isMultiple(of: 3) else {
       return CameraQualityAssessment(hints: ["Retake the picture; the image could not be checked."])
     }
+    let pixelCount = rgb.count / 3
     var luminances: [Double] = []
-    luminances.reserveCapacity(rgb.count / 3)
+    luminances.reserveCapacity(pixelCount)
     var clipped = 0
     for offset in stride(from: 0, to: rgb.count, by: 3) {
       let value = (0.2126 * Double(rgb[offset]) + 0.7152 * Double(rgb[offset + 1])
@@ -457,8 +611,24 @@ enum CameraQuality {
     }
     let mean = luminances.reduce(0, +) / Double(luminances.count)
     let deviation = sqrt(luminances.reduce(0) { $0 + pow($1 - mean, 2) } / Double(luminances.count))
-    let adjacentChange = zip(luminances, luminances.dropFirst()).reduce(0) { $0 + abs($1.0 - $1.1) }
-      / Double(max(1, luminances.count - 1))
+    let adjacentChange: Double
+    if let precomputedAdjacent {
+      adjacentChange = precomputedAdjacent
+    } else if let w = width, let h = height, w > 1, h > 0, w * h == luminances.count {
+      var sum = 0.0
+      var count = 0
+      for y in 0..<h {
+        let base = y * w
+        for x in 0..<(w - 1) {
+          sum += abs(luminances[base + x] - luminances[base + x + 1])
+          count += 1
+        }
+      }
+      adjacentChange = sum / Double(max(1, count))
+    } else {
+      adjacentChange = zip(luminances, luminances.dropFirst()).reduce(0) { $0 + abs($1.0 - $1.1) }
+        / Double(max(1, luminances.count - 1))
+    }
     var hints: [String] = []
     if mean < 0.16 { hints.append("Add more even light before accepting this face.") }
     if mean > 0.90 { hints.append("Reduce direct light before accepting this face.") }
@@ -473,22 +643,73 @@ enum CameraQuality {
 
 struct CameraPreview: UIViewRepresentable {
   let session: AVCaptureSession
+  var onFocusTap: ((_ devicePoint: CGPoint, _ viewPoint: CGPoint) -> Void)? = nil
+
+  final class Coordinator: NSObject {
+    var onFocusTap: ((_ devicePoint: CGPoint, _ viewPoint: CGPoint) -> Void)?
+    weak var previewView: PreviewView?
+
+    @objc func handleTap(_ gesture: UITapGestureRecognizer) {
+      guard let previewView, let layer = previewView.layerView else { return }
+      let location = gesture.location(in: previewView)
+      let devicePoint = layer.captureDevicePointConverted(fromLayerPoint: location)
+      onFocusTap?(devicePoint, location)
+    }
+  }
+
+  func makeCoordinator() -> Coordinator {
+    let coordinator = Coordinator()
+    coordinator.onFocusTap = onFocusTap
+    return coordinator
+  }
+
   func makeUIView(context: Context) -> PreviewView {
     let view = PreviewView()
     view.layerView?.session = session
     view.layerView?.videoGravity = .resizeAspectFill
+    context.coordinator.previewView = view
+    let tap = UITapGestureRecognizer(
+      target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
+    view.addGestureRecognizer(tap)
     return view
   }
+
   func updateUIView(_ uiView: PreviewView, context: Context) {
-    let orientation = uiView.window?.windowScene?.interfaceOrientation ?? .portrait
-    let angle = CaptureRotation.angle(for: orientation)
-    if uiView.layerView?.connection?.isVideoRotationAngleSupported(angle) == true {
-      uiView.layerView?.connection?.videoRotationAngle = angle
-    }
+    context.coordinator.onFocusTap = onFocusTap
+    uiView.updateVideoRotation()
   }
 }
 
 final class PreviewView: UIView {
   override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
   var layerView: AVCaptureVideoPreviewLayer? { layer as? AVCaptureVideoPreviewLayer }
+  private var orientationObserver: NSObjectProtocol?
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    orientationObserver = NotificationCenter.default.addObserver(
+      forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      Task { @MainActor in self?.updateVideoRotation() }
+    }
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  isolated deinit {
+    if let orientationObserver { NotificationCenter.default.removeObserver(orientationObserver) }
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    updateVideoRotation()
+  }
+
+  func updateVideoRotation() {
+    let orientation = window?.windowScene?.interfaceOrientation ?? .portrait
+    let angle = CaptureRotation.angle(for: orientation)
+    if layerView?.connection?.isVideoRotationAngleSupported(angle) == true {
+      layerView?.connection?.videoRotationAngle = angle
+    }
+  }
 }

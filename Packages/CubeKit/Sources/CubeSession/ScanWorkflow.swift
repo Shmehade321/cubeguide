@@ -46,6 +46,9 @@ public enum ScanEvent: Sendable {
   case editReview(ScanEdit)
   case updateReviewObservation(ScanFace)
   case correct(Face, ScanEdit)
+  case swapOrAssignCenter(Face, CubeColor)
+  case confirmFace(Face, ScanClassification)
+  case confirmAll(ScanClassification)
   case recapture(Face)
   case saved(ScanOperationID)
   case saveFailed(ScanOperationID)
@@ -212,6 +215,18 @@ public enum ScanReducer {
         else { return rejected() }
         let updated = try edit(face, correction)
         let scan = try withDraft(workflow.input.draft.accepting(updated, replacing: true))
+        try save(scan, then: .editing)
+      case .swapOrAssignCenter(let slot, let color):
+        guard workflow.phase == .editing else { return rejected() }
+        let scan = try withDraft(workflow.input.draft.swappingOrAssigningCenter(color, to: slot))
+        try save(scan, then: .editing)
+      case .confirmFace(let slot, let classification):
+        guard workflow.phase == .editing else { return rejected() }
+        let scan = try withDraft(workflow.input.draft.confirmingFace(slot, using: classification))
+        try save(scan, then: .editing)
+      case .confirmAll(let classification):
+        guard workflow.phase == .editing else { return rejected() }
+        let scan = try withDraft(workflow.input.draft.confirmingAll(using: classification))
         try save(scan, then: .editing)
       case .recapture(let slot):
         guard workflow.phase == .editing,

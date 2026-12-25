@@ -20,12 +20,20 @@ Confirmed requirements:
 
 Engineering decisions for this revision (explicit choices made to close the draft, not facts about user preferences):
 
-- Native iPhone app, iOS 18.0 or later; Swift 6 language mode, SwiftUI, AVFoundation and RealityKit in non-AR mode. Build with the installed stable Xcode toolchain and record its exact version in CI. Validate API availability against the deployment target. No iPad-native, Mac or visionOS release; explicitly disable optional Mac/visionOS distribution until separately qualified.
+- Native iPhone app, iOS 18.0 or later; Swift 6 language mode, SwiftUI, AVFoundation and SceneKit (superseding RealityKit in Revision 3 below). Build with the installed stable Xcode toolchain and record its exact version in CI. Validate API availability against the deployment target. No iPad-native, Mac or visionOS release; explicitly disable optional Mac/visionOS distribution until separately qualified.
 - Standard six-color, fixed-center 3×3 cubes, including stickered and stickerless versions. Palette: white, yellow, red, orange, blue and green. Derive their face assignment from guided capture; do not assume a manufacturer's color arrangement.
-- English initially; text and icons are sufficient for every essential interaction. Bundle human-recorded instruction audio with matching captions. No runtime speech synthesis or downloaded voices; production voice files are a required deliverable, not already-created assets.
+- English initially; text and icons are sufficient for every essential interaction. Bundled `.m4a` narration clips are supported as optional studio overrides, with offline on-device `AVSpeechSynthesizer` fallback driven by `cubeguide/phrases.json` (Revision 3 refinement below; zero network calls or downloaded voices).
 - An adult may help younger children scan; usability testing includes beginning readers and adults.
 - Manual move confirmation and full rescanning for recovery. Continuous physical move tracking and AR are later research work.
 - Physical qualification covers iPhone 12 and iPhone SE (3rd generation), each on iOS 18.x, plus an iPhone on the current stable iOS at execution. Record exact models/builds before tests. If those OS/device combinations cannot be obtained, mark the gate blocked; do not silently replace the minimum-OS check with a simulator. Add minimum and current OS simulator coverage at 375-point and 430-point widths. These are required test targets, not tested-device claims.
+
+Engineering refinements (Revision 3 · Product polish & iOS 18.0+ runtime unification):
+
+- **3D Engine**: Uses unified SceneKit (`SCNView`/`SCNScene`) across all iOS 18.0+ devices and simulators with beveled cubies, neutral studio lighting, drag-to-orbit inspection, and exact zero-drift endpoint snapping—avoiding RealityKit `ARView` iOS 18.5 teardown crashes while preserving the static 2D Reduce Motion alternative.
+- **Narration**: Plays bundled `.m4a` clips when present and seamlessly falls back to on-device, offline `AVSpeechSynthesizer` driven by `cubeguide/phrases.json` so spoken instructions work out of the box without network access, while respecting the Narration setting, ambient audio, and VoiceOver coexistence.
+- **Guidance Flow**: Direct 3D multi-face moves (~20 steps) are the default; an optional `"Beginner front-only regrips"` preference in Settings restores front-face-only regrip steps. Steps auto-play on entry when enabled (and Reduce Motion is off), allow immediate acknowledgement without waiting for playback to finish, and support read-only review of previously acknowledged steps without mutating physical progress.
+- **Camera Classification**: Ships calibrated CIE Lab defaults (`calibrated-cielab-v1`) in `cubeguide/scan-policy.json` so clearly lit faces classify automatically while low-confidence tiles display amber review badges and can be confirmed individually or via `"Confirm All"`.
+- **Diagnostics**: Stores up to 20 bounded local diagnostic records (≤ 1 MiB) in `Application Support/CubeGuide/Guide/diagnostics.json`, erased completely by `"Delete local data"`.
 
 Excluded from release one: other cube sizes, picture/oriented-center cubes, unusual shapes, damaged or reassembled puzzles requiring physical repair, accounts, cloud sync, analytics services, ads, and lessons that explain a human solving method. A solution guide is distinct from teaching cubing techniques.
 

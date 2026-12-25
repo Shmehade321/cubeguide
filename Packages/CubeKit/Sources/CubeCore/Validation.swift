@@ -95,6 +95,13 @@ public enum CubeValidation {
         }
     }
 
+    /// Returns observed count for each canonical face (in URFDLB order).
+    public static func colorCounts(in state: Facelets) -> [(face: Face, count: Int)] {
+        Face.allCases.map { face in
+            (face: face, count: state.faces.filter { $0 == face }.count)
+        }
+    }
+
     private static func parity(_ permutation: [Int]) -> Int {
         var inversions = 0
         for i in permutation.indices {

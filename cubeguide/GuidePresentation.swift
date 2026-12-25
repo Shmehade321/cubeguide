@@ -51,6 +51,8 @@ final class GuidePresentation: GuidePlayback {
     }
   }
 
+  nonisolated deinit {}
+
   func setReduceMotion(_ enabled: Bool) {
     guard reduceMotion != enabled else { return }
     if let preview = controller?.session.preview, preview == .playing || preview == .paused {
@@ -154,26 +156,11 @@ final class GuidePresentation: GuidePlayback {
       }
       let phrases = PhraseCatalog.pose(
         front: color(.front), top: color(.up), right: color(.right))
-        + [PhraseCatalog.phrase(for: action.operation)]
-      playSequence(
-        phrases[...], enabled: effectivePreferences.narration,
-        generation: generation, finished: startAnimation)
-    }
-  }
-
-  private func playSequence(
-    _ phrases: ArraySlice<Phrase>, enabled: Bool, generation: UInt64,
-    finished: @escaping @MainActor @Sendable () -> Void
-  ) {
-    guard narrationGeneration == generation else { return }
-    guard let phrase = phrases.first else {
-      finished()
-      return
-    }
-    narration.play(phrase, enabled: enabled) { [weak self] in
-      guard let self, self.narrationGeneration == generation else { return }
-      self.playSequence(
-        phrases.dropFirst(), enabled: enabled, generation: generation, finished: finished)
+        + [PhraseCatalog.phrase(for: action)]
+      narration.playSequence(
+        phrases, enabled: effectivePreferences.narration,
+        shouldContinue: { [weak self] in self?.narrationGeneration == generation },
+        finished: startAnimation)
     }
   }
   func showComparison(after: Bool) {

@@ -41,6 +41,7 @@ public enum SessionEvent: Sendable {
   case confirmAlignment, play, pause, replay
   case previewFinished(PlaybackID)
   case acknowledge(ActionID)
+  case setGuideStyle(GuideStyle)
   case compare(PhysicalComparison)
 }
 public enum SessionCommand: Sendable {
@@ -55,6 +56,7 @@ public enum SessionCommand: Sendable {
 }
 public struct Session: Equatable, Sendable {
   public fileprivate(set) var phase: SessionPhase = .home
+  public fileprivate(set) var guideStyle: GuideStyle = .frontOnly
   fileprivate var revisionFloor: UInt64 = 0
   public var latestInputRevision: UInt64 { max(revision, revisionFloor) }
   func retainingInputRevision(_ floor: UInt64) -> Session {
@@ -108,7 +110,7 @@ public struct Session: Equatable, Sendable {
     self = source
     self.revision = revision
     guideProgress = try GuideProgress(
-      plan: progress.plan, revision: revision,
+      plan: progress.plan, revision: revision, style: progress.style,
       acknowledgedActions: progress.acknowledgedActions)
     completion = nil
     phase = .expectedSolved
@@ -127,6 +129,7 @@ public struct Session: Equatable, Sendable {
   }
   public init(restoring archive: RestoredGuide) throws {
     self.init(revision: archive.progress.revision)
+    guideStyle = archive.progress.style
     guideProgress = archive.progress
     confirmedCube = try CubeValidation.validate(archive.progress.plan.original).get()
     hasWork = true
@@ -295,6 +298,7 @@ public enum SessionReducer {
         return ignored()
       }
       next = Session(restoringManualStart: id.revision)
+      next.guideStyle = session.guideStyle
       if session.exitAfterManualStart { next.phase = .home }
     case .manualStartFailed(let id):
       guard session.phase == .startingManual, session.pendingManualStart == id else {
@@ -428,11 +432,12 @@ public enum SessionReducer {
       }
       next.preview = .finished
       next.playbackID = nil
+    case .setGuideStyle(let style):
+      next.guideStyle = style
     case .acknowledge(let id):
       guard session.pendingAction?.id == id else { return ignored() }
       guard session.pendingSave == nil else { return ignored() }
       guard session.phase == .guide, session.aligned, session.preparationDurable,
-        session.preview != .playing, session.preview != .paused,
         let candidate = try? session.guideProgress?.acknowledging(id)
       else { return rejected() }
       next.preview = .idle
@@ -622,7 +627,8 @@ public enum SessionReducer {
           return SessionTransition(session: next, disposition: .accepted, commands: [])
         }
         do {
-          next.guideProgress = try GuideProgress(plan: plan, revision: session.revision)
+          next.guideProgress = try GuideProgress(
+            plan: plan, revision: session.revision, style: session.guideStyle)
           guard next.pendingAction != nil else { throw GuidePlanningError.invalidState }
         } catch {
           next.guideProgress = nil

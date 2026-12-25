@@ -30,8 +30,8 @@ private enum HelpTopic: String, CaseIterable, Identifiable {
     case .manual:
       [
         "Choose a Front face and a neighboring face for Up. Match all six center colors, using each color once. Do not assume a particular brand's color arrangement.",
-        "Enter each remaining sticker. For each face, keep the neighbor named above its grid at the top. Choose face opens a focused view; Back to net returns to all six faces.",
-        "Tap a sticker to change or clear it. Rotate 90° rotates that face's entered colors; it does not mean you should turn a layer of your physical cube.",
+        "Enter each remaining sticker. For each face, keep the neighbor named above its grid at the top. Switch between faces using the six-face bar above the grid.",
+        "Pick a color from the brush palette and tap stickers to paint them, or choose the eraser to clear a sticker. Rotate 90° rotates that face's entered colors; it does not mean you should turn a layer of your physical cube.",
         "Validate checks the color counts and whether the entered pattern is possible. Review marked stickers and compare every face with your cube. A possible pattern can still differ from the cube in your hands.",
         "Your entered colors are solved describes your entries. Compare them with your physical cube before finishing.",
       ]

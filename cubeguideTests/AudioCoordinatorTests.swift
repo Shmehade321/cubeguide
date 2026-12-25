@@ -173,3 +173,41 @@ func narrationInterruptionPausesGuide() async throws {
   #expect(controller.session.preview == .paused)
   #expect(narration.stops >= 1)
 }
+
+@MainActor
+@Test("R08/R17: direct 3D actions resolve clear multi-face phrases and standard notation badges")
+func directMultiFacePhraseMapping() throws {
+  let state = Facelets.solved
+  let action = try #require(
+    GuidePlanner.actions(
+      for: Move(face: .right, turns: .counterclockwise), at: .identity,
+      state: state, sessionRevision: 1, moveIndex: 0, style: .direct
+    ).first)
+  let phrase = PhraseCatalog.phrase(for: action)
+  #expect(phrase.caption == "Turn the right face counterclockwise one quarter turn.")
+  let instruction = PhraseCatalog.instruction(for: action)
+  #expect(instruction.notation == "R'")
+  #expect(instruction.detail.contains("right layer"))
+}
+
+@MainActor
+@Test("R17: AudioCoordinator falls back to offline speech when bundled .m4a is absent and respects enabled flag")
+func offlineSpeechFallback() {
+  let coordinator = AudioCoordinator(resourceLookup: { _ in nil }, speechEnabled: false)
+  var finishedCount = 0
+  coordinator.play(PhraseCatalog.all[0], enabled: false) { finishedCount += 1 }
+  #expect(finishedCount == 1)
+  #expect(coordinator.lastSpokenCaption == nil)
+
+  coordinator.play(PhraseCatalog.all[0], enabled: true) { finishedCount += 1 }
+  #expect(finishedCount == 2)
+  #expect(coordinator.lastSpokenCaption == PhraseCatalog.all[0].caption)
+
+  let sequence = PhraseCatalog.pose(front: .green, top: .white, right: .red) + [PhraseCatalog.all[0]]
+  coordinator.playSequence(sequence, enabled: true, shouldContinue: { true }) {
+    finishedCount += 1
+  }
+  #expect(finishedCount == 3)
+  #expect(coordinator.lastSpokenCaption == sequence.map(\.caption).joined(separator: " "))
+}
+
