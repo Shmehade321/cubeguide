@@ -25,6 +25,7 @@ struct ContentView: View {
   @State private var scanStartErrorMessage: String?
   @State private var choosingFallbackManualCenters = false
   @State private var awaitingCompletionFeedback = false
+  @State private var reviewingCompletedSteps = false
   @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
   @Environment(\.dynamicTypeSize) private var textSize
   @Environment(\.scenePhase) private var scenePhase
@@ -73,6 +74,12 @@ struct ContentView: View {
       }
       .sheet(isPresented: $showingHelp) { HelpView() }
       .sheet(isPresented: $showingSettings) { SettingsView(controller: controller) }
+      .sheet(isPresented: $reviewingCompletedSteps) {
+        if let progress = controller.session.guideProgress, let palette = controller.palette {
+          CompletedStepsReviewSheet(
+            progress: progress, palette: palette, preferences: controller.preferences)
+        }
+      }
   }
 
   private var navigationContent: some View {
@@ -322,6 +329,9 @@ struct ContentView: View {
   }
 
   private func sessionPhaseChanged(_ new: SessionPhase) {
+    if new != .expectedSolved {
+      reviewingCompletedSteps = false
+    }
     if new == .savingCompletion {
       awaitingCompletionFeedback = true
     } else if awaitingCompletionFeedback {
@@ -846,6 +856,14 @@ struct ContentView: View {
         if canScan {
           CTAButton("Check with camera", symbol: "camera.viewfinder", identifier: "completion.scan", kind: .secondary) {
             Task { await beginScan(purpose: .verification, replacing: false) }
+          }
+        }
+        if controller.session.guideProgress?.hasCompletedSteps == true {
+          CTAButton(
+            "Review completed steps", symbol: "clock.arrow.circlepath",
+            identifier: "completion.reviewSteps", kind: .secondary
+          ) {
+            reviewingCompletedSteps = true
           }
         }
         CTAButton("Still different", identifier: "completion.mismatch", kind: .secondary) {

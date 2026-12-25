@@ -662,3 +662,224 @@ struct GuideSceneSurface: UIViewRepresentable {
     view.isHidden = true
   }
 }
+
+/// Read-only sheet allowing users on `.expectedSolved` to inspect the final step and every earlier
+/// acknowledged step without mutating `acknowledgedActions` or persisted progress.
+struct CompletedStepsReviewSheet: View {
+  let progress: GuideProgress
+  let palette: CenterPalette
+  let preferences: AppPreferences
+  @State private var index: Int
+  @State private var showingAfter = false
+  @State private var orbitResetToken = 0
+  @State private var isOrbited = false
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.dynamicTypeSize) private var textSize
+  @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  init(progress: GuideProgress, palette: CenterPalette, preferences: AppPreferences) {
+    self.progress = progress
+    self.palette = palette
+    self.preferences = preferences
+    _index = State(initialValue: max(0, progress.acknowledgedActions - 1))
+  }
+
+  private var controlsLayout: AnyLayout {
+    textSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+  }
+
+  private var useStaticRenderer: Bool {
+    reduceMotion || CubeRendererPolicy.requiresStaticRenderer()
+  }
+
+  var body: some View {
+    NavigationStack {
+      ScreenScaffold {
+        if let action = progress.completedAction(at: index) {
+          headerCard
+          stageCard(action)
+          controlsCard
+        }
+      }
+      .navigationTitle("Completed steps")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Done") { dismiss() }
+            .accessibilityIdentifier("completion.reviewDone")
+        }
+      }
+      .onChange(of: reduceMotion) { _, _ in isOrbited = false }
+    }
+  }
+
+  private var headerCard: some View {
+    let total = max(1, progress.actions.count)
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Text("Step \(index + 1) of \(total)")
+          .font(.headline.weight(.bold))
+          .accessibilityIdentifier("completion.reviewProgress")
+        Text("Read-only")
+          .font(.caption.weight(.semibold))
+          .padding(.horizontal, 8)
+          .padding(.vertical, 2)
+          .background(Color.appWarning.opacity(0.16), in: Capsule())
+          .foregroundStyle(Color.appWarning)
+        Spacer()
+      }
+      Text("Reviewing completed steps does not change your saved progress.")
+        .font(.caption.weight(.medium))
+        .foregroundStyle(.secondary)
+        .accessibilityIdentifier("completion.reviewBanner")
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 10)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 16, style: .continuous)
+        .stroke(Color.appBorder, lineWidth: 1)
+    )
+  }
+
+  private func stageCard(_ action: GuideAction) -> some View {
+    let info = PhraseCatalog.instruction(for: action)
+    let showLabels = preferences.colorLabelsEnabled(differentiateWithoutColor: differentiate)
+    return VStack(spacing: 10) {
+      HStack(alignment: .top, spacing: 10) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text(info.headline)
+            .font(.headline.weight(.bold))
+            .fixedSize(horizontal: false, vertical: true)
+          Text(info.detail)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        Spacer(minLength: 4)
+        if preferences.showMoveNotation {
+          Text(info.notation)
+            .font(.system(.callout, design: .monospaced).weight(.bold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.appAccentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .foregroundStyle(Color.accentColor)
+            .accessibilityLabel("Notation \(info.notation)")
+        }
+      }
+
+      if !useStaticRenderer {
+        Text(showingAfter ? "Expected after this step" : "Before this step")
+          .font(.caption.weight(.medium))
+          .foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+
+      if useStaticRenderer {
+        StaticGuideView(
+          action: action, palette: palette, after: showingAfter, showColorLabels: showLabels)
+      } else {
+        let reviewDraft = ManualDraft(
+          facelets: showingAfter ? action.after : action.before, palette: palette)
+        let reviewPose = showingAfter ? action.toPose : action.fromPose
+        ZStack(alignment: .topTrailing) {
+          CubeSceneView(
+            draft: reviewDraft, pose: reviewPose, showColorLabels: showLabels,
+            interactive: true, allowsVerticalOrbitStart: false,
+            orbitResetToken: orbitResetToken,
+            onOrbitChanged: { isOrbited = $0 }
+          )
+          .frame(height: 224)
+          .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+          .accessibilityLabel("Completed step preview")
+
+          if isOrbited {
+            Button("Reset angle") {
+              orbitResetToken &+= 1
+              isOrbited = false
+            }
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .background(.ultraThinMaterial, in: Capsule())
+            .padding(8)
+          }
+        }
+        GuideDirectionDiagram(action: action, palette: palette, after: showingAfter)
+      }
+
+      Text(anchors(action))
+        .font(.caption.weight(.medium))
+        .multilineTextAlignment(.center)
+        .foregroundStyle(.secondary)
+    }
+    .frame(maxWidth: .infinity)
+    .card()
+  }
+
+  private var controlsCard: some View {
+    let lastIndex = max(0, progress.acknowledgedActions - 1)
+    return VStack(spacing: 10) {
+      controlsLayout {
+        Button("Show before") { showingAfter = false }
+          .frame(maxWidth: .infinity, minHeight: 44)
+          .buttonStyle(.bordered)
+          .accessibilityIdentifier("completion.reviewBefore")
+
+        Button("Show expected after") { showingAfter = true }
+          .frame(maxWidth: .infinity, minHeight: 44)
+          .buttonStyle(.bordered)
+          .accessibilityIdentifier("completion.reviewAfter")
+      }
+
+      controlsLayout {
+        Button {
+          HapticFeedback.selection(enabled: preferences.haptics)
+          index = max(0, index - 1)
+          showingAfter = false
+          orbitResetToken &+= 1
+          isOrbited = false
+        } label: {
+          Label("Previous", systemImage: "chevron.backward")
+            .font(.subheadline.weight(.medium))
+            .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .disabled(index == 0)
+        .accessibilityIdentifier("completion.reviewPrevious")
+
+        Button {
+          HapticFeedback.selection(enabled: preferences.haptics)
+          index = min(lastIndex, index + 1)
+          showingAfter = false
+          orbitResetToken &+= 1
+          isOrbited = false
+        } label: {
+          Label("Next", systemImage: "chevron.forward")
+            .font(.subheadline.weight(.medium))
+            .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .disabled(index >= lastIndex)
+        .accessibilityIdentifier("completion.reviewNext")
+      }
+
+      CTAButton("Back to completion check", identifier: "completion.reviewClose", kind: .primary) {
+        dismiss()
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .card()
+  }
+
+  private func anchors(_ action: GuideAction) -> String {
+    let pose = showingAfter ? action.toPose : action.fromPose
+    func color(_ face: Face) -> String {
+      palette.colors[Int(pose.canonicalFace(at: face).rawValue)].title
+    }
+    return "Front: \(color(.front)) · Top: \(color(.up)) · Right: \(color(.right))"
+  }
+}

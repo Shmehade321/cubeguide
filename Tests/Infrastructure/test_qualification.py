@@ -143,7 +143,23 @@ class QualificationTests(unittest.TestCase):
         self.assertEqual(qualification.RELEASE_KINDS['R09'], {'mutation-report'})
         self.assertIn('test-summary', qualification.RELEASE_KINDS['R14'])
         self.assertEqual(qualification.RELEASE_KINDS['R15'], {'visual-report'})
-        self.assertEqual(qualification.RELEASE_KINDS['R18'], {'lifecycle-report'})
+        self.assertEqual(
+            qualification.RELEASE_KINDS['R18'], {'lifecycle-report', 'privacy-report'})
+        with tempfile.TemporaryDirectory() as value:
+            root = pathlib.Path(value)
+            lifecycle = self.artifact(
+                root, kind='lifecycle-report', name='lifecycle.json',
+                device={'physical': True, 'model': 'iPhone 16 Pro',
+                        'osVersion': '18.5', 'build': '22F76'})
+            privacy = self.artifact(root, kind='privacy-report', name='privacy.json')
+            # Either artifact alone fails R18; both together pass.
+            self.assertTrue(qualification.validate(
+                [self.row(lifecycle, requirementID='R18')], {'R18'}, 'current', root))
+            self.assertTrue(qualification.validate(
+                [self.row(privacy, requirementID='R18')], {'R18'}, 'current', root))
+            both = self.row(lifecycle, requirementID='R18')
+            both['evidence'].append(privacy)
+            self.assertEqual(qualification.validate([both], {'R18'}, 'current', root), [])
 
 
 if __name__ == '__main__':
